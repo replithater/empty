@@ -1,9 +1,8 @@
 name: V37 qualification
 
 on:
-  push:
-    paths:
-      - "V37-26.2-Handoff-20261202.zip"
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -15,12 +14,13 @@ concurrency:
 
 jobs:
   qualify:
-    name: Verify source and build standalone HTML
+    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v37-handoff-intake'
+    name: Verify V37 source and build standalone HTML
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      EAGLER_BUILD_CAP_MIB: "13312"
       EAGLER_COMPRESS_JOBS: "1"
+      GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Check out repository
@@ -43,7 +43,6 @@ jobs:
           {
             echo "UTC: $(date -u +%FT%TZ)"
             echo "Runner: $RUNNER_NAME / $ImageOS $ImageVersion"
-            echo
             java -version 2>&1
             node --version
             npm --version
@@ -55,15 +54,20 @@ jobs:
             df -h
           } | tee qualification-logs/runner.txt
 
+      - name: Download handoff archive from GitHub Release
+        run: |
+          gh release download v37-handoff-intake \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "V37-26.2-Handoff-20261202.zip" \
+            --dir "$RUNNER_TEMP"
+          cp "$RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" .
+          ls -lh V37-26.2-Handoff-20261202.zip
+
       - name: Verify exact handoff archive
         env:
           ARCHIVE_SHA256: "73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
         run: |
           ARCHIVE="V37-26.2-Handoff-20261202.zip"
-          test -f "$ARCHIVE" || {
-            echo "::error::The V37 handoff archive is missing from the repository root."
-            exit 1
-          }
           echo "$ARCHIVE_SHA256  $ARCHIVE" | sha256sum --check
           unzip -t "$ARCHIVE" | tail -n 2
 
@@ -81,7 +85,7 @@ jobs:
           (cd "$HANDOFF" && sha256sum --check VALIDATION/SOURCE-CHECKSUMS.sha256) \
             | tee qualification-logs/delivery-checksums.txt
 
-      - name: Check build environment
+      - name: Check JDK, Node, and build memory
         run: |
           HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
           "$HANDOFF/ENVIRONMENT/check-environment.sh" "$HANDOFF/SOURCE/project" \
@@ -93,34 +97,29 @@ jobs:
           bash "$HANDOFF/BUILD/run-source-tests.sh" \
             2>&1 | tee qualification-logs/source-tests.log
 
-      - name: Install build dependencies
-        working-directory: handoff/V37-26.2-Handoff-20261202/SOURCE/project
-        run: npm ci
-
-      - name: Build V37 standalone HTML
-        working-directory: handoff/V37-26.2-Handoff-20261202/SOURCE/project
+      - name: Build V37 standalone HTML using handoff script
         run: |
-          mkdir -p artifacts
-          node wasm-toolchain/build-single-html.js \
-            --output artifacts/eaglercraft-26.2-v37.html \
-            2>&1 | tee "$GITHUB_WORKSPACE/qualification-logs/full-build.log"
+          HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
+          bash "$HANDOFF/BUILD/build-standalone.sh" \
+            2>&1 | tee qualification-logs/full-build.log
 
-      - name: Record artifact hashes
+      - name: Record artifact hashes and qualification boundary
         if: success()
-        working-directory: handoff/V37-26.2-Handoff-20261202/SOURCE/project
         run: |
-          sha256sum artifacts/eaglercraft-26.2-v37.html \
-            | tee "$GITHUB_WORKSPACE/qualification-logs/artifact-sha256.txt"
+          HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
+          OUTPUT="$HANDOFF/SOURCE/project/artifacts/eaglercraft-26.2-v37.html"
+          test -s "$OUTPUT"
+          sha256sum "$OUTPUT" | tee qualification-logs/artifact-sha256.txt
           {
             echo "Source archive SHA-256: 73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
             echo "Git commit: $GITHUB_SHA"
             echo "Built at (UTC): $(date -u +%FT%TZ)"
             echo "Java: $(java -version 2>&1 | head -n 1)"
             echo "Node: $(node --version)"
-            echo "Build command: node wasm-toolchain/build-single-html.js --output artifacts/eaglercraft-26.2-v37.html"
+            echo "Build script: BUILD/build-standalone.sh"
             echo "Gameplay/browser qualification: NOT PERFORMED BY THIS WORKFLOW"
             echo "FPS improvement: NOT CLAIMED"
-          } > "$GITHUB_WORKSPACE/qualification-logs/build-metadata.txt"
+          } > qualification-logs/build-metadata.txt
 
       - name: Upload V37 build and qualification logs
         if: always()
