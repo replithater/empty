@@ -145,7 +145,7 @@ jobs:
             const startedAt = new Date().toISOString();
             const telemetry = [];
             let deathDuringMovement = false;
-            const deathPattern = /\\[CHAT\\].*\\b(?:drowned|was slain|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\\b/i;
+            const deathPattern = /\[CHAT\].*\b(?:drowned|was slain|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\b/i;
             console.log('[stability] Starting 10-minute input route at', startedAt);
 
             for (let i = 0; i < cycles; i++) {
