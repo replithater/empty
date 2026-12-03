@@ -1,0 +1,304 @@
+name: V37 ten-minute stability and save-reload
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/v37-ten-minute-save-reload.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: v37-ten-minute-save-reload
+  cancel-in-progress: false
+
+jobs:
+  stability-save-reload:
+    name: Play 10 minutes, save/quit, then reload the normal world
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WORLD_SMOKE_RUN_ID: "47104515276"
+
+    steps:
+      - name: Check out stability workflow
+        uses: actions/checkout@v4
+
+      - name: Install Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download singleplayer-world-qualified V37 candidate
+        run: |
+          set -euo pipefail
+          mkdir -p candidate stability-results
+          gh run download "$WORLD_SMOKE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name v37-browser-boot-candidate \
+            --dir candidate
+          HTML="$(find candidate -type f -name 'eaglercraft-26.2-v37-browser-boot.html' -print -quit)"
+          test -n "$HTML" && test -s "$HTML"
+          echo "V37_HTML=$PWD/$HTML" >> "$GITHUB_ENV"
+          stat -c 'Browser-boot HTML bytes: %s' "$HTML"
+          sha256sum "$HTML" | tee stability-results/input-html-sha256.txt
+
+      - name: Ensure inline EPK fetch transport patch is present
+        run: |
+          set -euo pipefail
+          python3 .github/workflows/patch-v37-inline-epk.py "$V37_HTML" \
+            2>&1 | tee stability-results/inline-epk-patch.log
+
+      - name: Install Playwright Chromium
+        run: |
+          set -euo pipefail
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Serve V37 locally
+        run: |
+          set -euo pipefail
+          python3 -m http.server 4173 --bind 127.0.0.1 \
+            --directory "$(dirname "$V37_HTML")" \
+            > stability-results/http-server.log 2>&1 &
+          for n in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:4173/$(basename "$V37_HTML")" >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Local static server failed to start"
+          exit 1
+
+      - name: Ten-minute movement, save/quit, and saved-world reload
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE' 2>&1 | tee stability-results/stability-save-reload.log
+          const fs = require('node:fs');
+          const { chromium } = require('playwright');
+          const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+          (async () => {
+            const browser = await chromium.launch({
+              headless: true,
+              args: [
+                '--no-sandbox',
+                '--enable-webgl',
+                '--ignore-gpu-blocklist',
+                '--enable-unsafe-swiftshader',
+                '--use-gl=angle',
+                '--use-angle=swiftshader'
+              ]
+            });
+            const page = await browser.newPage({
+              viewport: { width: 1440, height: 900 },
+              deviceScaleFactor: 1
+            });
+            const pageErrors = [];
+            const consoleErrors = [];
+            const failedRequests = [];
+            page.on('pageerror', error => pageErrors.push(String(error.stack || error)));
+            page.on('console', message => {
+              if (message.type() === 'error') consoleErrors.push(message.text());
+            });
+            page.on('requestfailed', request => failedRequests.push({
+              url: request.url(),
+              error: request.failure()?.errorText || 'unknown'
+            }));
+
+            const baseUrl = 'http://127.0.0.1:4173/' + process.env.V37_HTML.split('/').pop();
+            await page.addInitScript(() => { window.__eaglerAutoTest = 'sp'; });
+            console.log('[stability] Chromium:', browser.version());
+            console.log('[stability] Creating a normal world through the handoff CDP autotest hook.');
+            await page.goto(baseUrl, { waitUntil: 'load', timeout: 180000 });
+
+            await page.waitForFunction(
+              () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
+              null, { timeout: 600000 }
+            );
+            console.log('[stability] Initial world and terrain ready.');
+
+            const initial = await page.evaluate(() => ({
+              worldReady: window.__eaglerWorldReady === true,
+              terrainReady: window.__eaglerTerrainReady === true,
+              gameReady: window.__eaglerGameReady === true,
+              menuReady: window.__eaglerMenuReady === true,
+              epks: window.__eaglerInlineEPKLoaded || {},
+              indexedDb: null
+            }));
+            console.log('[stability] Initial state:', JSON.stringify(initial));
+
+            // Leave the player in the normal world and exercise repeated input.
+            // 20 cycles x 30 seconds = 10 minutes. The route alternates forward,
+            // strafe, short reverse and camera yaw to trigger ordinary movement,
+            // view updates, chunk visibility and mesh worker traffic.
+            await page.mouse.click(720, 450);
+            const cycleMs = 30000;
+            const cycles = 20;
+            const startedAt = new Date().toISOString();
+            const telemetry = [];
+            console.log('[stability] Starting 10-minute input route at', startedAt);
+
+            for (let i = 0; i < cycles; i++) {
+              const t0 = Date.now();
+              // Forward leg
+              await page.keyboard.down('w');
+              await sleep(6500);
+              await page.keyboard.up('w');
+              // Turn slightly and strafe
+              await page.mouse.move(720 + ((i % 2) ? -180 : 180), 450 + ((i % 3) - 1) * 35);
+              await page.keyboard.down((i % 2) ? 'a' : 'd');
+              await sleep(4500);
+              await page.keyboard.up((i % 2) ? 'a' : 'd');
+              // Jump / move forward
+              await page.keyboard.down('w');
+              await page.keyboard.down(' ');
+              await sleep(2500);
+              await page.keyboard.up(' ');
+              await page.keyboard.up('w');
+              // Brief reverse, then idle for the remainder of the 30s cycle
+              await page.keyboard.down('s');
+              await sleep(1500);
+              await page.keyboard.up('s');
+              const used = Date.now() - t0;
+              if (used < cycleMs) await sleep(cycleMs - used);
+
+              const sample = await page.evaluate(() => ({
+                ready: window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
+                shellError: window.__err || null,
+                crash: !!document.querySelector('._eaglercraftX_crash_element'),
+                logs: Array.isArray(window.__log) ? window.__log.slice(-8) : []
+              }));
+              telemetry.push({ cycle: i + 1, elapsedMs: Date.now() - t0, ...sample });
+              console.log('[stability] cycle', i + 1, '/', cycles, JSON.stringify(sample));
+              if (!sample.ready || sample.shellError || sample.crash) {
+                throw new Error('World lost readiness or crashed during 10-minute movement run at cycle ' + (i + 1));
+              }
+            }
+
+            const afterTenMinutes = await page.evaluate(() => ({
+              worldReady: window.__eaglerWorldReady === true,
+              terrainReady: window.__eaglerTerrainReady === true,
+              shellError: window.__err || null,
+              crash: !!document.querySelector('._eaglercraftX_crash_element'),
+              epks: window.__eaglerInlineEPKLoaded || {},
+              logs: Array.isArray(window.__log) ? window.__log.slice(-100) : []
+            }));
+            await page.screenshot({ path: 'stability-results/v37-after-ten-minute-play.png' });
+            console.log('[stability] Ten-minute result:', JSON.stringify(afterTenMinutes));
+
+            // Remove the auto-create flag before returning to title; it must not
+            // generate a replacement world on the next title-screen visit.
+            await page.evaluate(() => {
+              window.__eaglerAutoTest = null;
+              window.__eaglerWorldReady = false;
+              window.__eaglerTerrainReady = false;
+            });
+            // Pause screen is centered in the top quarter; Disconnect is the
+            // bottom, full-width row. This goes through Minecraft's normal
+            // disconnectWithSavingScreen() path.
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(600);
+            await page.mouse.click(720, 292);
+            console.log('[stability] Requested normal Pause -> Disconnect (saving) path.');
+            await page.waitForTimeout(12000);
+
+            // The title screen's Singleplayer button is at center x and
+            // y = viewportHeight/4 + 48 + 10.
+            await page.mouse.click(720, 283);
+            await page.waitForTimeout(1500);
+            await page.screenshot({ path: 'stability-results/v37-world-select-before-reload.png' });
+
+            // Select the first saved-world entry and invoke the real list-entry
+            // keyboard selection action (Enter -> joinWorld()).
+            await page.mouse.click(720, 72);
+            await page.waitForTimeout(500);
+            await page.keyboard.press('Enter');
+            console.log('[stability] Selected first saved world and invoked Enter/joinWorld().');
+
+            await page.waitForFunction(
+              () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
+              null, { timeout: 600000 }
+            );
+            await page.waitForTimeout(15000);
+
+            const reloaded = await page.evaluate(async () => {
+              let databases = [];
+              try {
+                if (indexedDB.databases) databases = await indexedDB.databases();
+              } catch (e) {}
+              const canvases = [...document.querySelectorAll('#game_frame canvas')];
+              const logs = Array.isArray(window.__log) ? window.__log.slice(-120) : [];
+              return {
+                title: document.title,
+                worldReady: window.__eaglerWorldReady === true,
+                terrainReady: window.__eaglerTerrainReady === true,
+                gameReady: window.__eaglerGameReady === true,
+                menuReady: window.__eaglerMenuReady === true,
+                shellError: window.__err || null,
+                crash: !!document.querySelector('._eaglercraftX_crash_element'),
+                canvases: canvases.map(c => ({ width: c.width, height: c.height, webgl2: !!c.getContext('webgl2') })),
+                epks: window.__eaglerInlineEPKLoaded || {},
+                databases,
+                logs
+              };
+            });
+            await page.screenshot({ path: 'stability-results/v37-after-save-reload.png' });
+
+            const relevantConsoleErrors = consoleErrors.filter(text =>
+              /SHELL_ERR|Could not download EPK|CORS policy|eagler-inline-payload|Integrated server crashed|failed to load resource/i.test(text));
+            const relevantFailedRequests = failedRequests.filter(entry =>
+              /assets\.epk|sounds\.epk|server-worker\.wasm|eagler-inline-payload/i.test(entry.url));
+
+            const report = {
+              browser: browser.version(),
+              initial,
+              tenMinuteStartedAt: startedAt,
+              tenMinuteInputCycles: cycles,
+              tenMinuteMovementDurationMs: telemetry.reduce((a, x) => a + x.elapsedMs, 0),
+              telemetry,
+              afterTenMinutes,
+              saveQuit: 'PauseScreen Disconnect button; Minecraft.disconnectFromWorld -> disconnectWithSavingScreen',
+              reload: 'Title screen Singleplayer -> first persisted WorldSelectionList entry -> Enter/joinWorld',
+              reloaded,
+              pageErrors,
+              consoleErrors,
+              relevantConsoleErrors,
+              failedRequests,
+              relevantFailedRequests
+            };
+            fs.writeFileSync('stability-results/stability-save-reload-report.json',
+              JSON.stringify(report, null, 2) + '\n');
+            console.log('[stability] Final report:', JSON.stringify(report, null, 2));
+            await browser.close();
+
+            if (!afterTenMinutes.worldReady || !afterTenMinutes.terrainReady ||
+                afterTenMinutes.shellError || afterTenMinutes.crash) {
+              throw new Error('10-minute movement period failed its stability criteria');
+            }
+            if (!reloaded.worldReady || !reloaded.terrainReady || reloaded.shellError || reloaded.crash) {
+              throw new Error('Saved world did not reload to terrain-ready');
+            }
+            if (pageErrors.length || relevantConsoleErrors.length || relevantFailedRequests.length) {
+              throw new Error('Browser/runtime/EPK errors were recorded during stability/reload');
+            }
+            console.log('[stability] PASS: 10-minute normal-world movement, saving disconnect and saved-world reload all verified.');
+          })().catch(error => {
+            console.error(error.stack || error);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Upload ten-minute stability and save-reload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v37-ten-minute-stability-save-reload
+          path: stability-results/
+          if-no-files-found: warn
+          retention-days: 30
