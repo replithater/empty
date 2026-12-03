@@ -23,7 +23,7 @@ index 4870754..70d1d64 100644
 +	outputs.file(v37SoundsOutput)
 +	classpath = sourceSets["main"].runtimeClasspath
 +	mainClass = "net.lax1dude.eaglercraft.v1_8.sp.server.export.EPKPackagerMain"
-+	args(v37SoundsInput.asFile.absolutePath, v37SoundsOutput.get().asFile.absolutePath, "sounds.epk")
++	args(v37SoundsInput.asFile.absolutePath, v37SoundsOutput.asFile.absolutePath, "sounds.epk")
 +}
 +
 +val buildV37MusicEPK = tasks.register<JavaExec>("buildV37MusicEPK") {
@@ -34,7 +34,7 @@ index 4870754..70d1d64 100644
 +	outputs.file(v37MusicOutput)
 +	classpath = sourceSets["main"].runtimeClasspath
 +	mainClass = "net.lax1dude.eaglercraft.v1_8.sp.server.export.EPKPackagerMain"
-+	args(v37MusicInput.asFile.absolutePath, v37MusicOutput.get().asFile.absolutePath, "music.epk")
++	args(v37MusicInput.asFile.absolutePath, v37MusicOutput.asFile.absolutePath, "music.epk")
 +}
 +
 +tasks.named<JavaExec>("buildAssetsEPK") {
