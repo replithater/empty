@@ -1,7 +1,8 @@
 diff --git a/target_lwjgl_desktop/build.gradle.kts b/target_lwjgl_desktop/build.gradle.kts
+index 4870754..70d1d64 100644
 --- a/target_lwjgl_desktop/build.gradle.kts
 +++ b/target_lwjgl_desktop/build.gradle.kts
-@@ -76,3 +76,38 @@
+@@ -76,3 +76,37 @@ tasks.register<JavaExec>("buildAssetsEPKWithWebUnreachable") {
  		"--include-web-unreachable"
  	)
  }
