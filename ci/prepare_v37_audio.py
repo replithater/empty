@@ -189,7 +189,7 @@ def main() -> int:
     ]
     manifest = ("\n".join(manifest_lines) + "\n").encode("utf-8")
     manifest_sha256 = hashlib.sha256(manifest).hexdigest()
-    (stage_root / "official-audio-object-manifest.tsv").write_bytes(manifest)
+    (args.report.parent / "official-audio-object-manifest.tsv").write_bytes(manifest)
 
     report = {
         "minecraft_version": "26.2",
