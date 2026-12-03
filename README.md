@@ -28,6 +28,26 @@ The HTML is **128,150,017 bytes (128.15 MB)**. It exceeds the source packager's 
 
 The separate [V37 artifact verification workflow](https://github.com/replithater/empty/actions/workflows/v37-artifact-verification.yml) verifies and republishes that already-generated candidate as `v37-full-audio-build-candidate`, preserving its explicit size warning and SHA-256. It does not rerun the 40+ minute TeaVM link.
 
+## Browser boot result
+
+The original canvas-only smoke test was insufficient: Chromium created a WebGL2 canvas while native XHR requests for the custom `eagler-inline-payload://` URL were still failing. That old workflow has been retired.
+
+The stricter [V37 browser boot run](https://github.com/replithater/empty/actions/runs/47102753340) applied a small post-build HTML shim so inline EPK requests use the embedded `fetch` handler rather than native XHR, then required actual EPK decoding and the shell's `__eaglerGameReady` signal.
+
+Verified in headless Chromium 159 with SwiftShader:
+- `assets.epk` decoded: 6,616,184 bytes.
+- `sounds.epk` decoded: 65,340,504 bytes.
+- `__eaglerGameReady === true`.
+- 1440×900 WebGL2 canvas present.
+- No uncaught page errors, no EPK/CORS console errors, and no failed EPK requests.
+- Patched HTML SHA-256: `d7f8413b18531d59acb3ed8d18c3e38692acbb59a83ed66315de9060363323bf`.
+
+The browser logged one menu-music warning because music/records are not embedded in the lean client; they are supplied separately as the optional `eagcraft-26.2-optional-music.zip` resource pack. This does not indicate an EPK load failure.
+
+The [`v37-browser-boot-candidate` Actions artifact](https://github.com/replithater/empty/actions/runs/47102753340/artifacts/15716617509) contains the patched standalone HTML, optional music pack and browser evidence. The patched HTML is still about 128.15 MB, so the 76 MB lean-size target remains unmet.
+
+**Qualification boundary:** this is a headless first-frame/browser boot check only. It does not prove title-menu interaction, single-player world creation, in-world movement, save/reload, 10-minute play, physical-device compatibility, or the controlled eight-chunk A/B. No FPS improvement is claimed.
+
 ## What the workflow does
 
 - Downloads the release asset and verifies its SHA-256.
