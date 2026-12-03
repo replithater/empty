@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: v37-qualification-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   qualify:
@@ -165,6 +165,12 @@ jobs:
           OUTPUT="$HANDOFF/SOURCE/project/artifacts/eaglercraft-26.2-v37.html"
           test -s "$OUTPUT"
           sha256sum "$OUTPUT" | tee qualification-logs/artifact-sha256.txt
+          if [ -s "$HANDOFF/SOURCE/project/eaglercraft-26.2-optional-music.zip" ]; then
+            sha256sum "$HANDOFF/SOURCE/project/eaglercraft-26.2-optional-music.zip" \
+              | tee qualification-logs/optional-music-pack-sha256.txt
+          fi
+          cp "$HANDOFF/SOURCE/project/.ci-audio/official-audio-object-manifest.tsv" \
+            qualification-logs/official-audio-object-manifest.tsv
           {
             echo "Source archive SHA-256: 73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
             echo "Git commit: $GITHUB_SHA"
@@ -172,7 +178,10 @@ jobs:
             echo "Java: $(java -version 2>&1 | head -n 1)"
             echo "Node: $(node --version)"
             echo "Build script: BUILD/build-standalone.sh"
-            echo "CI patch: ci/patches/v37-fix-mesh-worker-block-model-lighter-import.patch"
+            echo "CI compiler patch: ci/patches/v37-fix-mesh-worker-block-model-lighter-import.patch"
+            echo "CI audio-packaging patch: ci/patches/v37-add-audio-epk-tasks.patch"
+            echo "Official audio asset-index SHA-1: 49da57a9512de46382d2fe4b68af047fea7a16f9"
+            cat "$GITHUB_WORKSPACE/qualification-logs/official-audio-inputs.json"
             echo "Gameplay/browser qualification: NOT PERFORMED BY THIS WORKFLOW"
             echo "FPS improvement: NOT CLAIMED"
           } > qualification-logs/build-metadata.txt
@@ -184,6 +193,7 @@ jobs:
           name: v37-qualification-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37.html
+            handoff/V37-26.2-Handoff-20261202/SOURCE/project/eaglercraft-26.2-optional-music.zip
             qualification-logs/
           if-no-files-found: warn
           retention-days: 30
