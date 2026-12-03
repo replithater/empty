@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
-      WORLD_SMOKE_RUN_ID: "47104515276"
+      BROWSER_BOOT_RUN_ID: "47103872488"
 
     steps:
       - name: Check out stability workflow
@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p candidate stability-results
-          gh run download "$WORLD_SMOKE_RUN_ID" \
+          gh run download "$BROWSER_BOOT_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
             --name v37-browser-boot-candidate \
             --dir candidate
