@@ -1,8 +1,8 @@
 diff --git a/game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerCompiler.java b/game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerCompiler.java
-index 0000000..0000000 100644
 --- a/game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerCompiler.java
 +++ b/game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerCompiler.java
-@@ -18,7 +18,7 @@ import net.minecraft.SharedConstants;
+@@ -17,7 +17,7 @@
+ import net.minecraft.SharedConstants;
  import net.minecraft.client.color.block.BlockColors;
  import net.minecraft.client.renderer.SectionBufferBuilderPack;
  import net.minecraft.client.renderer.block.BlockStateModelSet;
