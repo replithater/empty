@@ -1,0 +1,232 @@
+name: V37 browser boot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/v37-browser-boot.yml"
+      - ".github/workflows/patch-v37-inline-epk.py"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: v37-browser-boot
+  cancel-in-progress: false
+
+jobs:
+  browser-boot:
+    name: Verify inline EPK loading and game-ready state
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_RUN_ID: "47101199133"
+
+    steps:
+      - name: Check out browser-boot workflow
+        uses: actions/checkout@v4
+
+      - name: Install Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download verified full-audio V37 candidate
+        run: |
+          set -euo pipefail
+          mkdir -p candidate browser-results
+          gh run download "$CANDIDATE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name v37-full-audio-build-candidate \
+            --dir candidate
+          HTML="$(find candidate -type f -name 'eaglercraft-26.2-v37.html' -print -quit)"
+          MUSIC="$(find candidate -type f -name 'eaglercraft-26.2-optional-music.zip' -print -quit)"
+          test -n "$HTML" && test -s "$HTML"
+          test -n "$MUSIC" && test -s "$MUSIC"
+          echo "V37_HTML=$PWD/$HTML" >> "$GITHUB_ENV"
+          stat -c 'HTML bytes: %s' "$HTML"
+          stat -c 'Optional music pack bytes: %s' "$MUSIC"
+
+      - name: Patch inline EPK requests to use the embedded fetch handler
+        run: |
+          set -euo pipefail
+          python3 .github/workflows/patch-v37-inline-epk.py "$V37_HTML" \
+            2>&1 | tee browser-results/inline-epk-patch.log
+          sha256sum "$V37_HTML" | tee browser-results/patched-html-sha256.txt
+
+      - name: Install Playwright Chromium
+        run: |
+          set -euo pipefail
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Serve the patched standalone HTML
+        run: |
+          set -euo pipefail
+          python3 -m http.server 4173 --bind 127.0.0.1 \
+            --directory "$(dirname "$V37_HTML")" \
+            > browser-results/http-server.log 2>&1 &
+          echo $! > browser-results/http-server.pid
+          for n in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/eaglercraft-26.2-v37.html >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Local static server failed to start"
+          exit 1
+
+      - name: Require complete EPK loads and game-ready first frame
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE' 2>&1 | tee browser-results/browser-boot.log
+          const fs = require('node:fs');
+          const { chromium } = require('playwright');
+
+          (async () => {
+            const browser = await chromium.launch({
+              headless: true,
+              args: [
+                '--no-sandbox',
+                '--enable-webgl',
+                '--ignore-gpu-blocklist',
+                '--enable-unsafe-swiftshader',
+                '--use-gl=angle',
+                '--use-angle=swiftshader'
+              ]
+            });
+            const page = await browser.newPage({
+              viewport: { width: 1440, height: 900 },
+              deviceScaleFactor: 1
+            });
+            const pageErrors = [];
+            const consoleErrors = [];
+            const failedRequests = [];
+            page.on('pageerror', error => pageErrors.push(String(error.stack || error)));
+            page.on('console', message => {
+              if (message.type() === 'error') consoleErrors.push(message.text());
+            });
+            page.on('requestfailed', request => failedRequests.push({
+              url: request.url(),
+              error: request.failure()?.errorText || 'unknown'
+            }));
+
+            const url = 'http://127.0.0.1:4173/eaglercraft-26.2-v37.html';
+            console.log('[browser-boot] Chromium:', browser.version());
+            await page.goto(url, { waitUntil: 'load', timeout: 180000 });
+            console.log('[browser-boot] HTML load event fired');
+
+            let gameReady = false;
+            try {
+              await page.waitForFunction(() => window.__eaglerGameReady === true,
+                null, { timeout: 240000 });
+              gameReady = true;
+            } catch (error) {
+              console.log('[browser-boot] game-ready wait:', error.message);
+            }
+            await page.waitForTimeout(5000);
+
+            const state = await page.evaluate(() => {
+              const root = document.getElementById('game_frame');
+              const canvases = root ? [...root.querySelectorAll('canvas')] : [];
+              const crash = document.querySelector('._eaglercraftX_crash_element');
+              const loading = document.getElementById('loading_screen');
+              return {
+                title: document.title,
+                readyState: document.readyState,
+                gameReady: window.__eaglerGameReady === true,
+                gameFramePresent: !!root,
+                canvasCount: canvases.length,
+                canvases: canvases.map(c => ({
+                  width: c.width,
+                  height: c.height,
+                  webgl2: !!c.getContext('webgl2')
+                })),
+                inlineEpkLoaded: window.__eaglerInlineEPKLoaded || {},
+                shellError: window.__err || null,
+                bootStatus: document.getElementById('boot_status')?.textContent || null,
+                crashElementPresent: !!crash,
+                loadingScreenPresent: !!loading,
+                wasmRuntimePresent: !!window.__eagWasmGCInstantiate,
+                optsPresent: !!window.eaglercraftXOpts,
+                userAgent: navigator.userAgent
+              };
+            });
+
+            await page.screenshot({ path: 'browser-results/v37-game-ready.png' });
+            const relevantConsoleErrors = consoleErrors.filter(text =>
+              /eagler-inline-payload|CORS policy|Could not download EPK|Failed to load resource|SHELL_ERR/i.test(text));
+            const relevantFailedRequests = failedRequests.filter(entry =>
+              /eagler-inline-payload|assets\.epk|sounds\.epk/i.test(entry.url));
+            const report = {
+              browser: browser.version(),
+              url,
+              gameReady,
+              state,
+              pageErrors,
+              consoleErrors,
+              relevantConsoleErrors,
+              failedRequests,
+              relevantFailedRequests
+            };
+            fs.writeFileSync('browser-results/browser-boot-report.json',
+              JSON.stringify(report, null, 2) + '\n');
+            console.log(JSON.stringify(report, null, 2));
+            await browser.close();
+
+            const epk = state.inlineEpkLoaded || {};
+            const assetsBytes = Number(epk['assets.epk'] || 0);
+            const soundsBytes = Number(epk['sounds.epk'] || 0);
+            if (!gameReady || state.gameReady !== true) {
+              console.error('[browser-boot] FAIL: game-ready first frame was not reached');
+              process.exit(1);
+            }
+            if (!assetsBytes || !soundsBytes) {
+              console.error('[browser-boot] FAIL: both embedded EPKs were not fetched and decoded');
+              process.exit(1);
+            }
+            if (!state.canvases.some(c => c.width > 0 && c.height > 0 && c.webgl2)) {
+              console.error('[browser-boot] FAIL: no live WebGL2 canvas');
+              process.exit(1);
+            }
+            if (pageErrors.length || relevantConsoleErrors.length || relevantFailedRequests.length) {
+              console.error('[browser-boot] FAIL: browser runtime/EPK errors were recorded');
+              process.exit(1);
+            }
+            console.log('[browser-boot] PASS: assets.epk and sounds.epk decoded; game-ready first frame reached.');
+          })().catch(error => {
+            console.error(error.stack || error);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Record candidate provenance
+        if: success()
+        run: |
+          set -euo pipefail
+          cp "$V37_HTML" candidate/eaglercraft-26.2-v37-browser-boot.html
+          {
+            echo "Source: V37 handoff release v37-handoff-intake"
+            echo "Source archive SHA-256: 73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
+            echo "Build candidate source run: $CANDIDATE_RUN_ID"
+            echo "Browser hotfix: inline EPK fetch transport bypasses native XHR for custom eagler-inline-payload:// URLs"
+            echo "Verified conditions: both assets.epk and sounds.epk decoded; __eaglerGameReady true; WebGL2 canvas present; no EPK/CORS/page errors"
+            echo "Not performed: world creation, in-world movement, save/reload, physical-device testing, FPS A/B"
+            sha256sum candidate/eaglercraft-26.2-v37-browser-boot.html
+          } > browser-results/browser-boot-provenance.txt
+
+      - name: Upload browser-boot candidate and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v37-browser-boot-candidate
+          path: |
+            candidate/eaglercraft-26.2-v37-browser-boot.html
+            candidate/eaglercraft-26.2-optional-music.zip
+            browser-results/
+          if-no-files-found: warn
+          retention-days: 30
