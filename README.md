@@ -42,7 +42,7 @@ Verified in headless Chromium 159 with SwiftShader:
 - No uncaught page errors, no EPK/CORS console errors, and no failed EPK requests.
 - Patched HTML SHA-256: `d7f8413b18531d59acb3ed8d18c3e38692acbb59a83ed66315de9060363323bf`.
 
-The browser logged one menu-music warning because music/records are not embedded in the lean client; they are supplied separately as the optional `eagcraft-26.2-optional-music.zip` resource pack. This does not indicate an EPK load failure.
+The browser logged one menu-music warning because music/records are not embedded in the lean client; they are supplied separately as the optional `eaglercraft-26.2-optional-music.zip` resource pack. This does not indicate an EPK load failure.
 
 The [`v37-browser-boot-candidate` Actions artifact](https://github.com/replithater/empty/actions/runs/47102753340/artifacts/15716617509) contains the patched standalone HTML, optional music pack and browser evidence. The patched HTML is still about 128.15 MB, so the 76 MB lean-size target remains unmet.
 
