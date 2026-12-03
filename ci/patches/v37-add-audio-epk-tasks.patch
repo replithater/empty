@@ -1,0 +1,41 @@
+diff --git a/target_lwjgl_desktop/build.gradle.kts b/target_lwjgl_desktop/build.gradle.kts
+--- a/target_lwjgl_desktop/build.gradle.kts
++++ b/target_lwjgl_desktop/build.gradle.kts
+@@ -76,3 +76,38 @@
+ 		"--include-web-unreachable"
+ 	)
+ }
++
++// CI-only Eaglercraft 26.2 audio inputs. The source workspace intentionally does
++// not bundle Mojang audio objects; ci/prepare_v37_audio.py downloads them from
++// asset index 32 and verifies each object against its official SHA-1/size entry.
++val v37SoundsInput = rootProject.layout.projectDirectory.dir(".ci-audio/sounds")
++val v37MusicInput = rootProject.layout.projectDirectory.dir(".ci-audio/music")
++val v37SoundsOutput = rootProject.layout.projectDirectory.file("target_teavm/build/web/sounds.epk")
++val v37MusicOutput = rootProject.layout.projectDirectory.file("target_teavm/build/web/music.epk")
++
++val buildV37SoundsEPK = tasks.register<JavaExec>("buildV37SoundsEPK") {
++	group = "eaglercraft"
++	description = "Pack hash-verified official 26.2 sound effects into sounds.epk"
++	dependsOn(":game:processResources")
++	inputs.dir(v37SoundsInput).withPathSensitivity(PathSensitivity.RELATIVE)
++	outputs.file(v37SoundsOutput)
++	classpath = sourceSets["main"].runtimeClasspath
++	mainClass = "net.lax1dude.eaglercraft.v1_8.sp.server.export.EPKPackagerMain"
++	args(v37SoundsInput.asFile.absolutePath, v37SoundsOutput.get().asFile.absolutePath, "sounds.epk")
++}
++
++val buildV37MusicEPK = tasks.register<JavaExec>("buildV37MusicEPK") {
++	group = "eaglercraft"
++	description = "Pack hash-verified official 26.2 music and records into music.epk"
++	dependsOn(":game:processResources")
++	inputs.dir(v37MusicInput).withPathSensitivity(PathSensitivity.RELATIVE)
++	outputs.file(v37MusicOutput)
++	classpath = sourceSets["main"].runtimeClasspath
++	mainClass = "net.lax1dude.eaglercraft.v1_8.sp.server.export.EPKPackagerMain"
++	args(v37MusicInput.asFile.absolutePath, v37MusicOutput.get().asFile.absolutePath, "music.epk")
++}
++
++tasks.named<JavaExec>("buildAssetsEPK") {
++	dependsOn(buildV37SoundsEPK, buildV37MusicEPK)
++}
