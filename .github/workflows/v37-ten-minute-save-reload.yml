@@ -239,10 +239,11 @@ jobs:
               window.__eaglerTerrainReady = false;
             });
 
-            // The title screen's Singleplayer button is at center x and
-            // y = viewportHeight/4 + 48 + 10.
-            await page.mouse.click(720, 283);
-            await page.waitForTimeout(2000);
+            // The 1440x900 title-screen screenshot places the Singleplayer
+            // button at x=720,y=400 (not y=283, which hits the logo/background).
+            // Open the saved-world selection screen before selecting any row.
+            await page.mouse.click(720, 400);
+            await page.waitForTimeout(2500);
             await page.screenshot({ path: 'stability-results/v37-world-select-before-reload.png' });
 
             // Select the first saved-world entry and invoke the real list-entry
