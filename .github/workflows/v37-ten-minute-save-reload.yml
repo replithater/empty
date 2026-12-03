@@ -145,7 +145,7 @@ jobs:
             const startedAt = new Date().toISOString();
             const telemetry = [];
             let deathDuringMovement = false;
-            const deathPattern = /\[CHAT\].*\b(?:drowned|was slain|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\b/i;
+            const deathPattern = /\[CHAT\].*\b(?:drowned|was slain|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\b/i;
             console.log('[stability] Starting 10-minute input route at', startedAt);
 
             for (let i = 0; i < cycles; i++) {
@@ -195,8 +195,13 @@ jobs:
             }));
             await page.screenshot({ path: 'stability-results/v37-after-ten-minute-play.png' });
             console.log('[stability] Ten-minute result:', JSON.stringify(afterTenMinutes));
-            if (afterTenMinutes.logs.some(line => deathPattern.test(String(line)))) {
+            const deathMessage = afterTenMinutes.logs
+              .map(line => String(line))
+              .reverse()
+              .find(line => deathPattern.test(line));
+            if (deathMessage) {
               deathDuringMovement = true;
+              console.log('[stability] Detected death event:', deathMessage);
             }
 
             // A death screen is a recoverable gameplay event, not a browser crash.
