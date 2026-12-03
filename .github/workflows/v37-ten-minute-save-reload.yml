@@ -199,33 +199,45 @@ jobs:
               window.__eaglerWorldReady = false;
               window.__eaglerTerrainReady = false;
             });
-            // Pause screen is centered in the top quarter; Disconnect is the
-            // bottom, full-width row. This goes through Minecraft's normal
-            // disconnectWithSavingScreen() path.
+            // PauseScreen's bottom full-width control is explicitly labelled
+            // "Save and Quit to Title". At the 1440x900 test viewport its center
+            // is x=720,y=513 (the previous y=292 coordinate hit Back to Game).
+            // This exercises Minecraft.disconnectFromWorld -> saving screen.
             await page.keyboard.press('Escape');
-            await page.waitForTimeout(600);
-            await page.mouse.click(720, 292);
-            console.log('[stability] Requested normal Pause -> Disconnect (saving) path.');
-            await page.waitForTimeout(12000);
+            await page.waitForTimeout(800);
+            await page.screenshot({ path: 'stability-results/v37-pause-menu-before-save.png' });
+            await page.mouse.click(720, 513);
+            console.log('[stability] Clicked Pause -> Save and Quit to Title.');
+            await page.waitForTimeout(15000);
+            await page.screenshot({ path: 'stability-results/v37-title-after-save-quit.png' });
 
             // The title screen's Singleplayer button is at center x and
             // y = viewportHeight/4 + 48 + 10.
             await page.mouse.click(720, 283);
-            await page.waitForTimeout(1500);
+            await page.waitForTimeout(2000);
             await page.screenshot({ path: 'stability-results/v37-world-select-before-reload.png' });
 
             // Select the first saved-world entry and invoke the real list-entry
             // keyboard selection action (Enter -> joinWorld()).
             await page.mouse.click(720, 72);
-            await page.waitForTimeout(500);
+            await page.waitForTimeout(600);
+            await page.screenshot({ path: 'stability-results/v37-world-select-selected.png' });
             await page.keyboard.press('Enter');
-            console.log('[stability] Selected first saved world and invoked Enter/joinWorld().');
+            console.log('[stability] Selected first saved-world entry and invoked Enter/joinWorld().');
 
-            await page.waitForFunction(
-              () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
-              null, { timeout: 600000 }
-            );
-            await page.waitForTimeout(15000);
+            let reloadWaitError = null;
+            try {
+              await page.waitForFunction(
+                () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
+                null, { timeout: 600000 }
+              );
+            } catch (error) {
+              reloadWaitError = String(error);
+              console.log('[stability] Reload wait did not reach terrain-ready:', reloadWaitError);
+            }
+            if (!reloadWaitError) {
+              await page.waitForTimeout(15000);
+            }
 
             const reloaded = await page.evaluate(async () => {
               let databases = [];
@@ -281,7 +293,7 @@ jobs:
                 afterTenMinutes.shellError || afterTenMinutes.crash) {
               throw new Error('10-minute movement period failed its stability criteria');
             }
-            if (!reloaded.worldReady || !reloaded.terrainReady || reloaded.shellError || reloaded.crash) {
+            if (reloadWaitError || !reloaded.worldReady || !reloaded.terrainReady || reloaded.shellError || reloaded.crash) {
               throw new Error('Saved world did not reload to terrain-ready');
             }
             if (pageErrors.length || relevantConsoleErrors.length || relevantFailedRequests.length) {
