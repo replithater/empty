@@ -31,14 +31,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-          cache: gradle
 
       - name: Install Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: V37-26.2-Handoff-20261202.zip
 
       - name: Record runner resources
         run: |
