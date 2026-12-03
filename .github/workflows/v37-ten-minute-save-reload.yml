@@ -134,37 +134,38 @@ jobs:
             console.log('[stability] Initial state:', JSON.stringify(initial));
 
             // Leave the player in the normal world and exercise repeated input.
-            // 20 cycles x 30 seconds = 10 minutes. The route alternates forward,
-            // strafe, short reverse and camera yaw to trigger ordinary movement,
-            // view updates, chunk visibility and mesh worker traffic.
+            // Keep the route close to the spawn point: the earlier long forward
+            // legs carried the player into water and caused an ordinary drowning
+            // event, which obscured the save/reload test. Paired short inputs still
+            // exercise movement, collision, view updates and chunk/mesh traffic.
+            // 20 cycles x 30 seconds = 10 minutes.
             await page.mouse.click(720, 450);
             const cycleMs = 30000;
             const cycles = 20;
             const startedAt = new Date().toISOString();
             const telemetry = [];
+            let deathDuringMovement = false;
+            const deathPattern = /\\[CHAT\\].*\\b(?:drowned|was slain|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\\b/i;
             console.log('[stability] Starting 10-minute input route at', startedAt);
 
             for (let i = 0; i < cycles; i++) {
               const t0 = Date.now();
-              // Forward leg
+              // Short, paired movement around the spawn area.
               await page.keyboard.down('w');
-              await sleep(6500);
+              await sleep(1000);
               await page.keyboard.up('w');
-              // Turn slightly and strafe
-              await page.mouse.move(720 + ((i % 2) ? -180 : 180), 450 + ((i % 3) - 1) * 35);
-              await page.keyboard.down((i % 2) ? 'a' : 'd');
-              await sleep(4500);
-              await page.keyboard.up((i % 2) ? 'a' : 'd');
-              // Jump / move forward
-              await page.keyboard.down('w');
-              await page.keyboard.down(' ');
-              await sleep(2500);
-              await page.keyboard.up(' ');
-              await page.keyboard.up('w');
-              // Brief reverse, then idle for the remainder of the 30s cycle
               await page.keyboard.down('s');
-              await sleep(1500);
+              await sleep(1000);
               await page.keyboard.up('s');
+              await page.keyboard.down('a');
+              await sleep(700);
+              await page.keyboard.up('a');
+              await page.keyboard.down('d');
+              await sleep(700);
+              await page.keyboard.up('d');
+              await page.keyboard.down(' ');
+              await sleep(600);
+              await page.keyboard.up(' ');
               const used = Date.now() - t0;
               if (used < cycleMs) await sleep(cycleMs - used);
 
@@ -172,8 +173,11 @@ jobs:
                 ready: window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
                 shellError: window.__err || null,
                 crash: !!document.querySelector('._eaglercraftX_crash_element'),
-                logs: Array.isArray(window.__log) ? window.__log.slice(-8) : []
+                logs: Array.isArray(window.__log) ? window.__log.slice(-20) : []
               }));
+              if (sample.logs.some(line => deathPattern.test(String(line)))) {
+                deathDuringMovement = true;
+              }
               telemetry.push({ cycle: i + 1, elapsedMs: Date.now() - t0, ...sample });
               console.log('[stability] cycle', i + 1, '/', cycles, JSON.stringify(sample));
               if (!sample.ready || sample.shellError || sample.crash) {
@@ -191,25 +195,49 @@ jobs:
             }));
             await page.screenshot({ path: 'stability-results/v37-after-ten-minute-play.png' });
             console.log('[stability] Ten-minute result:', JSON.stringify(afterTenMinutes));
+            if (afterTenMinutes.logs.some(line => deathPattern.test(String(line)))) {
+              deathDuringMovement = true;
+            }
 
-            // Remove the auto-create flag before returning to title; it must not
-            // generate a replacement world on the next title-screen visit.
+            // A death screen is a recoverable gameplay event, not a browser crash.
+            // Respawn explicitly before testing the normal pause -> save path; the
+            // death screen's Title Screen and Respawn buttons are not at the pause
+            // menu's Save and Quit coordinates.
+            if (deathDuringMovement) {
+              console.log('[stability] Death event recorded during movement; respawning before save/reload.');
+              await page.evaluate(() => {
+                window.__eaglerWorldReady = false;
+                window.__eaglerTerrainReady = false;
+              });
+              await page.mouse.click(720, 471);
+              await page.waitForFunction(
+                () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
+                null, { timeout: 600000 }
+              );
+              await page.waitForTimeout(3000);
+              await page.screenshot({ path: 'stability-results/v37-after-respawn.png' });
+            }
+
+            // Remove only the auto-create flag before returning to title; it must
+            // not generate a replacement world on the next title-screen visit.
+            await page.evaluate(() => { window.__eaglerAutoTest = null; });
+            await page.mouse.click(720, 450);
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(1200);
+            await page.screenshot({ path: 'stability-results/v37-pause-menu-before-save.png' });
+            // Pause-menu probe evidence confirms the bottom full-width button:
+            // "Save and Quit to Title", center x=720,y=513 at 1440x900.
+            await page.mouse.click(720, 513);
+            console.log('[stability] Clicked normal Pause -> Save and Quit to Title.');
+            await page.waitForTimeout(15000);
+            await page.screenshot({ path: 'stability-results/v37-title-after-save-quit.png' });
+            // Clear the harness readiness markers only after the save/quit action.
+            // The reload must set them again; otherwise a stale true value from
+            // the first world could make the reload wait pass immediately.
             await page.evaluate(() => {
-              window.__eaglerAutoTest = null;
               window.__eaglerWorldReady = false;
               window.__eaglerTerrainReady = false;
             });
-            // PauseScreen's bottom full-width control is explicitly labelled
-            // "Save and Quit to Title". At the 1440x900 test viewport its center
-            // is x=720,y=513 (the previous y=292 coordinate hit Back to Game).
-            // This exercises Minecraft.disconnectFromWorld -> saving screen.
-            await page.keyboard.press('Escape');
-            await page.waitForTimeout(800);
-            await page.screenshot({ path: 'stability-results/v37-pause-menu-before-save.png' });
-            await page.mouse.click(720, 513);
-            console.log('[stability] Clicked Pause -> Save and Quit to Title.');
-            await page.waitForTimeout(15000);
-            await page.screenshot({ path: 'stability-results/v37-title-after-save-quit.png' });
 
             // The title screen's Singleplayer button is at center x and
             // y = viewportHeight/4 + 48 + 10.
@@ -273,6 +301,7 @@ jobs:
               tenMinuteStartedAt: startedAt,
               tenMinuteInputCycles: cycles,
               tenMinuteMovementDurationMs: telemetry.reduce((a, x) => a + x.elapsedMs, 0),
+              deathDuringMovement,
               telemetry,
               afterTenMinutes,
               saveQuit: 'PauseScreen Disconnect button; Minecraft.disconnectFromWorld -> disconnectWithSavingScreen',
