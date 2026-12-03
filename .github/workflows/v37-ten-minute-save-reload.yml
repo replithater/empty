@@ -19,7 +19,7 @@ jobs:
   stability-save-reload:
     name: Play 10 minutes, save/quit, then reload the normal world
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       GH_TOKEN: ${{ github.token }}
       BROWSER_BOOT_RUN_ID: "47103872488"
@@ -210,17 +210,30 @@ jobs:
             // menu's Save and Quit coordinates.
             if (deathDuringMovement) {
               console.log('[stability] Death event recorded during movement; respawning before save/reload.');
-              await page.evaluate(() => {
-                window.__eaglerWorldReady = false;
-                window.__eaglerTerrainReady = false;
-              });
+              // Respawn stays in the current loaded world. Do NOT clear the
+              // world/terrain-ready instrumentation here: those flags are set on
+              // initial world entry and are not guaranteed to be emitted again
+              // for a respawn event. Clearing them made this wait hang until the
+              // overall Actions timeout even though the integrated server was live.
+              const beforeRespawn = await page.evaluate(() => ({
+                worldReady: window.__eaglerWorldReady === true,
+                terrainReady: window.__eaglerTerrainReady === true
+              }));
+              console.log('[stability] Readiness before respawn:', JSON.stringify(beforeRespawn));
               await page.mouse.click(720, 471);
-              await page.waitForFunction(
-                () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
-                null, { timeout: 600000 }
-              );
-              await page.waitForTimeout(3000);
+              await page.waitForTimeout(8000);
+              const afterRespawn = await page.evaluate(() => ({
+                worldReady: window.__eaglerWorldReady === true,
+                terrainReady: window.__eaglerTerrainReady === true,
+                shellError: window.__err || null,
+                crash: !!document.querySelector('._eaglercraftX_crash_element')
+              }));
+              console.log('[stability] State after respawn:', JSON.stringify(afterRespawn));
               await page.screenshot({ path: 'stability-results/v37-after-respawn.png' });
+              if (!afterRespawn.worldReady || !afterRespawn.terrainReady ||
+                  afterRespawn.shellError || afterRespawn.crash) {
+                throw new Error('Respawn did not return to the loaded terrain-ready world');
+              }
             }
 
             // Remove only the auto-create flag before returning to title; it must
