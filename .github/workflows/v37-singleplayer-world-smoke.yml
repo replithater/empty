@@ -1,0 +1,231 @@
+name: V37 singleplayer world smoke
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/v37-singleplayer-world-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: v37-singleplayer-world-smoke
+  cancel-in-progress: false
+
+jobs:
+  singleplayer-world:
+    name: Create a normal SP world and wait for terrain ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BROWSER_BOOT_RUN_ID: "47103872488"
+
+    steps:
+      - name: Check out world-smoke workflow
+        uses: actions/checkout@v4
+
+      - name: Install Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download browser-boot-qualified V37 candidate
+        run: |
+          set -euo pipefail
+          mkdir -p candidate world-results
+          gh run download "$BROWSER_BOOT_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name v37-browser-boot-candidate \
+            --dir candidate
+          HTML="$(find candidate -type f -name 'eaglercraft-26.2-v37-browser-boot.html' -print -quit)"
+          test -n "$HTML" && test -s "$HTML"
+          echo "V37_HTML=$PWD/$HTML" >> "$GITHUB_ENV"
+          stat -c 'Patched HTML bytes: %s' "$HTML"
+
+      - name: Ensure the inline EPK transport patch is present
+        run: |
+          set -euo pipefail
+          python3 .github/workflows/patch-v37-inline-epk.py "$V37_HTML" \
+            2>&1 | tee world-results/inline-epk-patch.log
+          sha256sum "$V37_HTML" | tee world-results/browser-boot-html-sha256.txt
+
+      - name: Install Playwright Chromium
+        run: |
+          set -euo pipefail
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Serve V37 locally
+        run: |
+          set -euo pipefail
+          python3 -m http.server 4173 --bind 127.0.0.1 \
+            --directory "$(dirname "$V37_HTML")" \
+            > world-results/http-server.log 2>&1 &
+          for n in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/eaglercraft-26.2-v37-browser-boot.html >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Local static server failed to start"
+          exit 1
+
+      - name: Auto-create a normal singleplayer world and await terrain ready
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE' 2>&1 | tee world-results/singleplayer-world.log
+          const fs = require('node:fs');
+          const { chromium } = require('playwright');
+
+          (async () => {
+            const browser = await chromium.launch({
+              headless: true,
+              args: [
+                '--no-sandbox',
+                '--enable-webgl',
+                '--ignore-gpu-blocklist',
+                '--enable-unsafe-swiftshader',
+                '--use-gl=angle',
+                '--use-angle=swiftshader'
+              ]
+            });
+            const page = await browser.newPage({
+              viewport: { width: 1440, height: 900 },
+              deviceScaleFactor: 1
+            });
+            const pageErrors = [];
+            const consoleErrors = [];
+            const failedRequests = [];
+            page.on('pageerror', error => pageErrors.push(String(error.stack || error)));
+            page.on('console', message => {
+              if (message.type() === 'error') consoleErrors.push(message.text());
+            });
+            page.on('requestfailed', request => failedRequests.push({
+              url: request.url(),
+              error: request.failure()?.errorText || 'unknown'
+            }));
+
+            // This opt-in is explicitly implemented in TitleScreen/CreateWorldScreen/
+            // ConfirmScreen to create a NORMAL world automatically for CDP headless tests.
+            await page.addInitScript(() => { window.__eaglerAutoTest = 'sp'; });
+            const url = 'http://127.0.0.1:4173/eaglercraft-26.2-v37-browser-boot.html';
+            console.log('[sp-world] Chromium:', browser.version());
+            console.log('[sp-world] autoTest flag will be set before any page script');
+            await page.goto(url, { waitUntil: 'load', timeout: 180000 });
+
+            let ready = false;
+            try {
+              await page.waitForFunction(
+                () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
+                null,
+                { timeout: 600000 }
+              );
+              ready = true;
+            } catch (error) {
+              console.log('[sp-world] world/terrain wait:', error.message);
+            }
+            if (ready) {
+              // Leave the new normal world active briefly to catch immediate tick or
+              // integrated-server worker failures after terrain's first ready signal.
+              await page.waitForTimeout(30000);
+            } else {
+              await page.waitForTimeout(2000);
+            }
+
+            const state = await page.evaluate(async () => {
+              let databases = [];
+              try {
+                if (indexedDB.databases) databases = await indexedDB.databases();
+              } catch (e) {}
+              const root = document.getElementById('game_frame');
+              const canvases = root ? [...root.querySelectorAll('canvas')] : [];
+              const crash = document.querySelector('._eaglercraftX_crash_element');
+              const logs = Array.isArray(window.__log) ? window.__log.slice(-120) : [];
+              return {
+                title: document.title,
+                readyState: document.readyState,
+                gameReady: window.__eaglerGameReady === true,
+                menuReady: window.__eaglerMenuReady === true,
+                worldReady: window.__eaglerWorldReady === true,
+                terrainReady: window.__eaglerTerrainReady === true,
+                autoTestFlag: window.__eaglerAutoTest || null,
+                shellError: window.__err || null,
+                crashElementPresent: !!crash,
+                canvasCount: canvases.length,
+                canvases: canvases.map(c => ({
+                  width: c.width,
+                  height: c.height,
+                  webgl2: !!c.getContext('webgl2')
+                })),
+                inlineEpkLoaded: window.__eaglerInlineEPKLoaded || {},
+                indexedDbDatabases: databases,
+                lastGameLogs: logs
+              };
+            });
+
+            await page.screenshot({ path: 'world-results/v37-singleplayer-world.png' });
+            const relevantConsoleErrors = consoleErrors.filter(text =>
+              /SHELL_ERR|eagler-inline-payload|CORS policy|Could not download EPK|Failed to load resource|EaglerServerCrashedScreen|Integrated server crashed/i.test(text));
+            const relevantFailedRequests = failedRequests.filter(entry =>
+              /eagler-inline-payload|assets\.epk|sounds\.epk|server-worker\.wasm/i.test(entry.url));
+            const report = {
+              browser: browser.version(),
+              url,
+              autoTest: 'sp',
+              normalWorldCreation: true,
+              waitedFor: ['__eaglerWorldReady === true', '__eaglerTerrainReady === true'],
+              terrainStableWaitMs: ready ? 30000 : 0,
+              ready,
+              state,
+              pageErrors,
+              consoleErrors,
+              relevantConsoleErrors,
+              failedRequests,
+              relevantFailedRequests
+            };
+            fs.writeFileSync('world-results/singleplayer-world-report.json',
+              JSON.stringify(report, null, 2) + '\n');
+            console.log(JSON.stringify(report, null, 2));
+            await browser.close();
+
+            const epk = state.inlineEpkLoaded || {};
+            if (!ready || state.worldReady !== true || state.terrainReady !== true) {
+              console.error('[sp-world] FAIL: integrated singleplayer world and terrain did not become ready');
+              process.exit(1);
+            }
+            if (!state.gameReady || !state.menuReady || state.crashElementPresent || state.shellError) {
+              console.error('[sp-world] FAIL: boot/menu/crash state is not clean');
+              process.exit(1);
+            }
+            if (!Number(epk['assets.epk']) || !Number(epk['sounds.epk'])) {
+              console.error('[sp-world] FAIL: required embedded EPKs were not decoded');
+              process.exit(1);
+            }
+            if (!state.canvases.some(c => c.width > 0 && c.height > 0 && c.webgl2)) {
+              console.error('[sp-world] FAIL: live WebGL2 canvas missing');
+              process.exit(1);
+            }
+            if (pageErrors.length || relevantConsoleErrors.length || relevantFailedRequests.length) {
+              console.error('[sp-world] FAIL: browser/runtime/worker errors were recorded');
+              process.exit(1);
+            }
+            console.log('[sp-world] PASS: normal singleplayer world joined and terrain-ready signal fired.');
+          })().catch(error => {
+            console.error(error.stack || error);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Upload singleplayer world evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v37-singleplayer-world-evidence
+          path: world-results/
+          if-no-files-found: warn
+          retention-days: 30
