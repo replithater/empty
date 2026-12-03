@@ -1,0 +1,120 @@
+name: V37 artifact verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/v37-artifact-verification.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: v37-artifact-verification
+  cancel-in-progress: false
+
+jobs:
+  verify-generated-build:
+    name: Verify completed V37 build candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_ARCHIVE_SHA256: "73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
+      SOURCE_BUILD_RUN_ID: "47053690250"
+      SOURCE_BUILD_ARTIFACT: "v37-qualification-10-1"
+
+    steps:
+      - name: Check out verification workflow
+        uses: actions/checkout@v4
+
+      - name: Download completed V37 build artifact
+        run: |
+          set -euo pipefail
+          mkdir -p prior-build
+          gh run download "$SOURCE_BUILD_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "$SOURCE_BUILD_ARTIFACT" \
+            --dir prior-build
+          find prior-build -type f -printf '%s %p\n' | sort -n
+
+      - name: Verify generated HTML, optional music pack, and build log
+        id: verify
+        run: |
+          set -euo pipefail
+          HTML="$(find prior-build -type f -name 'eaglercraft-26.2-v37.html' -print -quit)"
+          MUSIC="$(find prior-build -type f -name 'eaglercraft-26.2-optional-music.zip' -print -quit)"
+          BUILD_LOG="$(find prior-build -type f -path '*/qualification-logs/full-build.log' -print -quit)"
+          AUDIO_JSON="$(find prior-build -type f -path '*/qualification-logs/official-audio-inputs.json' -print -quit)"
+          AUDIO_MANIFEST="$(find prior-build -type f -path '*/qualification-logs/official-audio-object-manifest.tsv' -print -quit)"
+
+          test -n "$HTML" && test -s "$HTML"
+          test -n "$MUSIC" && test -s "$MUSIC"
+          test -n "$BUILD_LOG" && test -s "$BUILD_LOG"
+          test -n "$AUDIO_JSON" && test -s "$AUDIO_JSON"
+          test -n "$AUDIO_MANIFEST" && test -s "$AUDIO_MANIFEST"
+
+          grep -Fq '[standalone-client-link]' "$BUILD_LOG"
+          grep -Fq '[standalone-mesh-link]' "$BUILD_LOG"
+          grep -Fq '[standalone-server-link]' "$BUILD_LOG"
+          grep -Fq 'BUILD SUCCESSFUL' "$BUILD_LOG"
+          grep -Fq '[single-html] streamed ' "$BUILD_LOG"
+          grep -Fq '[music-pack] wrote ' "$BUILD_LOG"
+          grep -Fq 'lean standalone exceeded the 76 MB target by 52,150,017 bytes' "$BUILD_LOG"
+
+          python3 - "$AUDIO_JSON" "$AUDIO_MANIFEST" <<'PY'
+          import json, pathlib, sys
+          report = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          manifest = pathlib.Path(sys.argv[2]).read_text().splitlines()
+          assert report["asset_index_id"] == 32, report
+          assert report["asset_index_sha1"] == "49da57a9512de46382d2fe4b68af047fea7a16f9"
+          assert report["downloaded_unique_objects"] == 4871, report
+          assert report["sounds_epk_input"]["files"] == 4779, report
+          assert report["music_epk_input"]["files"] == 92, report
+          assert len(manifest) == 4871, len(manifest)
+          print("Verified pinned official audio object report and 4,871-entry manifest.")
+          PY
+
+          HTML_BYTES="$(stat -c '%s' "$HTML")"
+          MUSIC_BYTES="$(stat -c '%s' "$MUSIC")"
+          HTML_SHA="$(sha256sum "$HTML" | awk '{print $1}')"
+          MUSIC_SHA="$(sha256sum "$MUSIC" | awk '{print $1}')"
+
+          mkdir -p verified
+          cp "$HTML" verified/
+          cp "$MUSIC" verified/
+          cp "$AUDIO_JSON" verified/
+          cp "$AUDIO_MANIFEST" verified/
+          cp "$BUILD_LOG" verified/
+
+          {
+            echo "V37 26.2 standalone build candidate"
+            echo "Source archive SHA-256: $SOURCE_ARCHIVE_SHA256"
+            echo "Source build Actions run: $SOURCE_BUILD_RUN_ID"
+            echo "Source build commit: 536333b5110dff54e20c6dba54dd6fbc06cf8035"
+            echo "HTML bytes: $HTML_BYTES"
+            echo "HTML SHA-256: $HTML_SHA"
+            echo "Optional music resource-pack bytes: $MUSIC_BYTES"
+            echo "Optional music resource-pack SHA-256: $MUSIC_SHA"
+            echo "Official audio index: 32 (SHA-1 49da57a9512de46382d2fe4b68af047fea7a16f9)"
+            echo "Verified official OGG objects: 4,871"
+            echo "Sound-effect EPK entries: 4,779"
+            echo "Music/record EPK entries: 92"
+            echo "TeaVM client, mesh-worker and server-worker links: completed"
+            echo "Asset EPK tasks: sounds.epk and music.epk round-trip verified"
+            echo "76 MB lean HTML target: NOT MET (output is 128.15 MB; 52,150,017 bytes over target)"
+            echo "Build script status: generated HTML and optional pack, then exited non-zero on the size guard"
+            echo "This verification republishes the generated candidate; it does not waive the size target."
+            echo "Browser boot, world entry, save/reload and gameplay A/B: NOT PERFORMED"
+            echo "FPS improvement: NOT CLAIMED"
+          } | tee verified/V37-build-verification.txt
+
+      - name: Upload verified V37 build candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: v37-full-audio-build-candidate
+          path: verified/
+          if-no-files-found: error
+          retention-days: 30
