@@ -47,8 +47,10 @@ jobs:
           test -n "$HTML" && test -s "$HTML"
           test -n "$MUSIC" && test -s "$MUSIC"
           echo "V37_HTML=$PWD/$HTML" >> "$GITHUB_ENV"
+          echo "V37_MUSIC=$PWD/$MUSIC" >> "$GITHUB_ENV"
           stat -c 'HTML bytes: %s' "$HTML"
           stat -c 'Optional music pack bytes: %s' "$MUSIC"
+          sha256sum "$HTML" "$MUSIC" | tee browser-results/source-candidate-sha256.txt
 
       - name: Patch inline EPK requests to use the embedded fetch handler
         run: |
@@ -209,6 +211,7 @@ jobs:
         run: |
           set -euo pipefail
           cp "$V37_HTML" candidate/eaglercraft-26.2-v37-browser-boot.html
+          cp "$V37_MUSIC" candidate/eaglercraft-26.2-optional-music.zip
           {
             echo "Source: V37 handoff release v37-handoff-intake"
             echo "Source archive SHA-256: 73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
@@ -216,7 +219,7 @@ jobs:
             echo "Browser hotfix: inline EPK fetch transport bypasses native XHR for custom eagler-inline-payload:// URLs"
             echo "Verified conditions: both assets.epk and sounds.epk decoded; __eaglerGameReady true; WebGL2 canvas present; no EPK/CORS/page errors"
             echo "Not performed: world creation, in-world movement, save/reload, physical-device testing, FPS A/B"
-            sha256sum candidate/eaglercraft-26.2-v37-browser-boot.html
+            sha256sum candidate/eaglercraft-26.2-v37-browser-boot.html candidate/eaglercraft-26.2-optional-music.zip
           } > browser-results/browser-boot-provenance.txt
 
       - name: Upload browser-boot candidate and evidence
