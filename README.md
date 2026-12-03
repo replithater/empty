@@ -26,11 +26,13 @@ Publishing the `v37-handoff-intake` release automatically starts the **V37 quali
 - Extracts the handoff and verifies all 54,123 source-manifest entries.
 - Verifies the seven delivery checksums.
 - Checks for JDK 25, Node 22+, and sufficient cgroup memory.
-- Replays the V31–V37 source regression suites.
+- Replays the V31–V37 source regression suites on the pristine source and after the minimal CI compiler correction.
+- Downloads Minecraft 26.2 asset index 32, verifies its pinned SHA-1, downloads the official `.ogg` objects, and checks every object against its indexed SHA-1 and byte size.
+- Builds separate `sounds.epk` and `music.epk` archives from those verified audio objects; the EPK packager round-trip verifies archive membership and CRCs.
 - Runs the handoff's actual `BUILD/build-standalone.sh` production build script.
-- Retains the standalone HTML, logs, and SHA-256 metadata as a 30-day Actions artifact.
+- Retains the standalone HTML, optional music resource-pack ZIP, logs, and SHA-256 metadata as a 30-day Actions artifact.
 
-The build preflight will stop the job if the hosted runner is below the handoff's minimum 10 GiB memory budget. The observed runner limit is recorded in the Actions log.
+The build preflight will stop the job if the hosted runner is below the handoff's minimum 10 GiB memory budget. The observed runner limit is recorded in the Actions log. Audio objects are not stored in Git: CI stages them in the ephemeral runner workspace from the pinned official index and verifies each download before packaging. No audio transcoding is performed.
 
 ## Qualification boundary
 
