@@ -1,38 +1,39 @@
 # Eaglercraft 26.2 — V37 qualification
 
-This repository is the CI intake point for the V37 handoff. It is intentionally kept separate from the source workspace until the exact handoff archive is committed.
+This repository is the CI intake point for the V37 handoff. The source archive is carried as a GitHub Release asset rather than a Git-tracked file because browser uploads to repository contents are limited to 25 MiB.
 
-## Add the handoff archive
+## Upload the handoff using GitHub.com only
 
-Place the original file at the repository root with this exact name:
-
-`V37-26.2-Handoff-20261202.zip`
-
-Expected SHA-256:
+The handoff archive is approximately 60 MB, and its expected SHA-256 is:
 
 `73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1`
 
-The workflow verifies that hash, extracts the archive, verifies all 54,123 project-manifest entries and the seven delivery checksums, replays the V31–V37 source regression suites, and then runs the full standalone HTML build with JDK 25 and Node 22.
+1. Download `V37-26.2-Handoff-20261202.zip` from the ChatGPT conversation.
+2. Open [Releases](https://github.com/replithater/empty/releases).
+3. Click **Draft a new release**.
+4. Under **Choose a tag**, type `v37-handoff-intake` and create that tag. Set the target to `main`.
+5. Set the title to `V37 26.2 handoff intake`.
+6. In the binaries/attachments area, choose or drag in `V37-26.2-Handoff-20261202.zip`.
+7. Publish the release.
 
-From a local clone, the intake step is:
+Do not upload the ZIP through **Add file → Upload files**. GitHub browser uploads to repository contents are limited to 25 MiB. A release asset supports files under 2 GiB, so the 60 MB handoff fits.
 
-```sh
-git clone https://github.com/replithater/empty.git
-cd empty
-cp /path/to/V37-26.2-Handoff-20261202.zip .
-git add V37-26.2-Handoff-20261202.zip
-git commit -m "Add V37 26.2 handoff archive"
-git push origin main
-```
+Publishing the `v37-handoff-intake` release automatically starts the **V37 qualification** workflow. No terminal, Git command, personal access token, or local development tool is needed. A manual retry is also available under [Actions](https://github.com/replithater/empty/actions) → **V37 qualification** → **Run workflow**.
 
-Pushing the archive triggers **V37 qualification** automatically. A manual run is also available under the repository's Actions tab.
+## What the workflow does
 
-## Runner and output
+- Downloads the release asset and verifies its SHA-256.
+- Extracts the handoff and verifies all 54,123 source-manifest entries.
+- Verifies the seven delivery checksums.
+- Checks for JDK 25, Node 22+, and sufficient cgroup memory.
+- Replays the V31–V37 source regression suites.
+- Runs the handoff's actual `BUILD/build-standalone.sh` production build script.
+- Retains the standalone HTML, logs, and SHA-256 metadata as a 30-day Actions artifact.
 
-The workflow uses the standard `ubuntu-24.04` GitHub-hosted runner. For a public repository, GitHub documents this runner as 4 CPU / 16 GB RAM / 14 GB SSD, which matches the handoff's 16 GiB recommendation and its 13 GiB build process-tree cap. The workflow checks the actual memory limit before starting.
-
-On success, the Actions run retains the standalone client HTML, source-test log, build log and SHA-256 metadata as a 30-day workflow artifact.
+The build preflight will stop the job if the hosted runner is below the handoff's minimum 10 GiB memory budget. The observed runner limit is recorded in the Actions log.
 
 ## Qualification boundary
 
-A successful CI build does not by itself establish browser gameplay correctness or an FPS improvement. The handoff still requires a browser boot, single-player world entry, save/reload and the controlled eight-chunk A/B measurements described in the archived `PLAN/` files.
+A successful CI build does not by itself establish browser gameplay correctness or an FPS improvement. The handoff still requires a browser boot, single-player world entry, save/reload, and the controlled eight-chunk A/B measurements described in the archived `PLAN/GAMEPLAY-AB-TEST.md`.
+
+The handoff also calls out a source-provenance caveat: preserve `SOURCE/project/receipt.json` and confirm the source/binary lineage before distributing a rebuilt client as a drop-in replacement for the separate standalone HTML.
