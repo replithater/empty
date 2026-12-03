@@ -1,0 +1,134 @@
+name: V37 pause-menu UI probe
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/v37-pause-ui-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: v37-pause-ui-probe
+  cancel-in-progress: false
+
+jobs:
+  pause-menu:
+    name: Capture real pause menu and focus positions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BROWSER_BOOT_RUN_ID: "47103872488"
+
+    steps:
+      - name: Check out pause-probe workflow
+        uses: actions/checkout@v4
+
+      - name: Install Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download V37 browser-boot candidate
+        run: |
+          set -euo pipefail
+          mkdir -p candidate pause-results
+          gh run download "$BROWSER_BOOT_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name v37-browser-boot-candidate \
+            --dir candidate
+          HTML="$(find candidate -type f -name 'eaglercraft-26.2-v37-browser-boot.html' -print -quit)"
+          test -n "$HTML" && test -s "$HTML"
+          echo "V37_HTML=$PWD/$HTML" >> "$GITHUB_ENV"
+
+      - name: Verify inline EPK patch
+        run: |
+          set -euo pipefail
+          python3 .github/workflows/patch-v37-inline-epk.py "$V37_HTML" \
+            2>&1 | tee pause-results/inline-epk-patch.log
+
+      - name: Install Playwright Chromium
+        run: |
+          set -euo pipefail
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Serve V37
+        run: |
+          set -euo pipefail
+          python3 -m http.server 4173 --bind 127.0.0.1 \
+            --directory "$(dirname "$V37_HTML")" \
+            > pause-results/http-server.log 2>&1 &
+          for n in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:4173/$(basename "$V37_HTML")" >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+
+      - name: Open normal world and capture pause-screen UI
+        run: |
+          set -euo pipefail
+          node <<'NODE' 2>&1 | tee pause-results/pause-ui.log
+          const fs = require('node:fs');
+          const { chromium } = require('playwright');
+          (async () => {
+            const browser = await chromium.launch({
+              headless: true,
+              args: ['--no-sandbox','--enable-webgl','--ignore-gpu-blocklist',
+                     '--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']
+            });
+            const page = await browser.newPage({ viewport:{width:1440,height:900}, deviceScaleFactor:1 });
+            const errors = [];
+            page.on('pageerror', e => errors.push(String(e.stack || e)));
+            await page.addInitScript(() => { window.__eaglerAutoTest = 'sp'; });
+            await page.goto('http://127.0.0.1:4173/' + process.env.V37_HTML.split('/').pop(),
+              {waitUntil:'load', timeout:180000});
+            await page.waitForFunction(
+              () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
+              null, {timeout:600000}
+            );
+            console.log('[pause-probe] normal world terrain ready');
+
+            // Re-focus the game canvas before the Escape key event.
+            await page.mouse.click(720,450);
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(1200);
+            await page.screenshot({path:'pause-results/01-after-escape.png'});
+
+            const snapshot = async label => {
+              const state = await page.evaluate(() => ({
+                worldReady: window.__eaglerWorldReady === true,
+                terrainReady: window.__eaglerTerrainReady === true,
+                shellError: window.__err || null,
+                logs: Array.isArray(window.__log) ? window.__log.slice(-20) : []
+              }));
+              console.log('[pause-probe]', label, JSON.stringify(state));
+            };
+            await snapshot('after-escape');
+
+            // Tab focus traversal snapshots show which pause action is focused.
+            for (let i=1;i<=7;i++) {
+              await page.keyboard.press('Tab');
+              await page.waitForTimeout(250);
+              await page.screenshot({path:'pause-results/tab-'+i+'.png'});
+              await snapshot('tab-'+i);
+            }
+
+            fs.writeFileSync('pause-results/browser-errors.json', JSON.stringify(errors,null,2)+'\n');
+            await browser.close();
+            if (errors.length) throw new Error('Browser page errors: '+errors.join('\n'));
+          })().catch(e => { console.error(e.stack || e); process.exit(1); });
+          NODE
+
+      - name: Upload pause-menu evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v37-pause-menu-ui-evidence
+          path: pause-results/
+          if-no-files-found: warn
+          retention-days: 30
