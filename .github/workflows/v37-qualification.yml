@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/v37-qualification.yml"
-      - "ci/patches/**"
+      - "ci/**"
   release:
     types: [published]
   workflow_dispatch:
@@ -109,24 +109,28 @@ jobs:
           bash "$HANDOFF/BUILD/run-source-tests.sh" \
             2>&1 | tee qualification-logs/source-tests-pristine.log
 
-      - name: Apply minimal V37 compiler import correction
+      - name: Apply V37 build corrections
         run: |
           set -euo pipefail
           HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
-          PROJECT="$HANDOFF/SOURCE/project"
-          PATCH="$GITHUB_WORKSPACE/ci/patches/v37-fix-mesh-worker-block-model-lighter-import.patch"
-          cd "$GITHUB_WORKSPACE"
           PROJECT_REL="handoff/V37-26.2-Handoff-20261202/SOURCE/project"
           SOURCE_FILE="$PROJECT_REL/game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerCompiler.java"
-          git apply --check --directory="$PROJECT_REL" "$PATCH"
-          git apply --directory="$PROJECT_REL" "$PATCH"
+          IMPORT_PATCH="$GITHUB_WORKSPACE/ci/patches/v37-fix-mesh-worker-block-model-lighter-import.patch"
+          AUDIO_PATCH="$GITHUB_WORKSPACE/ci/patches/v37-add-audio-epk-tasks.patch"
+          cd "$GITHUB_WORKSPACE"
+          git apply --check --directory="$PROJECT_REL" "$IMPORT_PATCH"
+          git apply --directory="$PROJECT_REL" "$IMPORT_PATCH"
+          git apply --check --directory="$PROJECT_REL" "$AUDIO_PATCH"
+          git apply --directory="$PROJECT_REL" "$AUDIO_PATCH"
           grep -Fq 'import net.minecraft.client.renderer.block.BlockModelLighter;' "$SOURCE_FILE"
           if grep -Fq 'import net.minecraft.client.renderer.block.ModelBlockLighter;' "$SOURCE_FILE"; then
             echo "::error::The invalid ModelBlockLighter import remains after patch application."
             exit 1
           fi
-          sha256sum "$PATCH" | tee "$GITHUB_WORKSPACE/qualification-logs/applied-patch-sha256.txt"
-          echo "Applied the one-line type-name correction after pristine regression tests."
+          grep -Fq 'buildV37SoundsEPK' "$PROJECT_REL/target_lwjgl_desktop/build.gradle.kts"
+          grep -Fq 'buildV37MusicEPK' "$PROJECT_REL/target_lwjgl_desktop/build.gradle.kts"
+          sha256sum "$IMPORT_PATCH" "$AUDIO_PATCH" | tee "$GITHUB_WORKSPACE/qualification-logs/applied-patch-sha256.txt"
+          echo "Applied the minimal compiler import correction and CI-only audio packaging tasks."
 
       - name: Replay V31–V37 source regression suites after correction
         run: |
@@ -134,6 +138,16 @@ jobs:
           HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
           bash "$HANDOFF/BUILD/run-source-tests.sh" \
             2>&1 | tee qualification-logs/source-tests-patched.log
+
+      - name: Fetch and verify official 26.2 audio objects
+        run: |
+          set -euo pipefail
+          HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
+          python3 "$GITHUB_WORKSPACE/ci/prepare_v37_audio.py" \
+            --project "$HANDOFF/SOURCE/project" \
+            --report qualification-logs/official-audio-inputs.json \
+            --workers 12 \
+            2>&1 | tee qualification-logs/audio-input-preparation.log
 
       - name: Build V37 standalone HTML using handoff script
         shell: bash
