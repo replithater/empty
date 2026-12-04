@@ -28,6 +28,15 @@ jobs:
           echo "$ARCHIVE_SHA256  $RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" | sha256sum --check
           mkdir -p handoff
           unzip -q "$RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" -d handoff
+      - name: Apply V38 progressive upload overlay and run upload regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ci/apply_v38_progressive_uploads.py
+          PROJECT="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202/SOURCE/project"
+          cd "$PROJECT"
+          bash tools/v37-gpu-upload-budget-tests/run-tests.sh
+
       - name: Extract exact upload loop, staging-full path, and EEP references
         shell: bash
         run: |
