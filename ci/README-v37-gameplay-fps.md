@@ -11,6 +11,7 @@ The automated interaction checks include:
 - Shift-click transfer in both directions and number-key hotbar swaps.
 - The 2x2 player crafting-table recipe, 3x3 chest and furnace recipes, output collection by ordinary click and shift-click, and ingredient consumption.
 - Server-confirmed placement of a crafted block and placing one block from an eight-item stack, verifying the server-reported remaining count.
+- Survival mining with a wooden pickaxe: the integrated server confirms a stone block was removed, then the test verifies the resulting cobblestone drop enters the player inventory.
 
 The probe reads live slot IDs/counts from the real menu and reports block placement only after the integrated server has accepted it. This is stronger than merely checking that mouse events were dispatched.
 
