@@ -335,7 +335,65 @@ async function run() {
     'shift-click moves stack back across inventory regions');
   assert(true, 'Shift-click quick-moves the same stack back to its original inventory region');
 
-  // E. Two-by-two player crafting: four planks -> one crafting table; take output by click.
+  // E. Double-click pickup-all merges every matching stack into the cursor.
+  await closeMenu(page);
+  await command(page, '/clear @s');
+  await command(page, '/give @s minecraft:torch 64');
+  state = await ensureInventory(page);
+  source = findSlot(state, 'minecraft:torch', 9, 45);
+  if (!source || source.count !== 64) throw new Error('Torch stack for pickup-all test was not granted');
+  const firstTorchSlot = source.index;
+  const secondTorchSlot = findEmptySlot(state, 9, 35, [firstTorchSlot]);
+  if (!secondTorchSlot) throw new Error('No empty slot for the second torch stack');
+
+  // Split the 64-stack into two 32-stacks using the same right-click semantics under test.
+  await slot(page, firstTorchSlot, 'right');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 32 && s.slots.find(x => x.index === firstTorchSlot).count === 32,
+    'pickup half of 64 torches');
+  await slot(page, secondTorchSlot.index, 'left');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 0 && s.slots.find(x => x.index === secondTorchSlot.index).count === 32,
+    'place first half into a separate slot');
+  await slot(page, secondTorchSlot.index, 'right');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 16 && s.slots.find(x => x.index === secondTorchSlot.index).count === 16,
+    'split second stack for pickup-all fixture');
+  await slot(page, firstTorchSlot, 'left');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 0 && s.slots.find(x => x.index === firstTorchSlot).count === 48,
+    'merge the split remainder into first stack');
+  assert(itemTotal(state, 'minecraft:torch') === 64, 'pickup-all fixture conserves every torch');
+
+  // Make two matching occupied slots (32 + 32), then pick up one and double-click the other.
+  await slot(page, firstTorchSlot, 'right');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 24 && s.slots.find(x => x.index === firstTorchSlot).count === 24,
+    'prepare second half for pickup-all fixture');
+  await slot(page, secondTorchSlot.index, 'left');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 0,
+    'merge fixture remainder');
+  const torchStackA = state.slots.find(x => x.index === firstTorchSlot);
+  const torchStackB = state.slots.find(x => x.index === secondTorchSlot.index);
+  if (!torchStackA || !torchStackB || torchStackA.count + torchStackB.count !== 64 ||
+      torchStackA.count === 0 || torchStackB.count === 0) {
+    throw new Error('Could not form two matching torch stacks for pickup-all: ' + JSON.stringify([torchStackA, torchStackB]));
+  }
+  await slot(page, torchStackA.index, 'left');
+  state = await waitForProbe(page, s => s.carried.id === 'minecraft:torch' && s.carried.count > 0,
+    'pick up torch stack before pickup-all');
+  const allPoint = await guiPoint(page, state, torchStackB.x, torchStackB.y);
+  await page.mouse.dblclick(allPoint.x, allPoint.y, { button: 'left', delay: 60 });
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 64 &&
+      s.slots.find(x => x.index === torchStackA.index).count === 0 &&
+      s.slots.find(x => x.index === torchStackB.index).count === 0,
+    'double-click pickup-all gathers all matching stacks');
+  assert(true, 'double-click pickup-all gathers matching stacks into the carried stack');
+  assert(itemTotal(state, 'minecraft:torch') === 64, 'double-click pickup-all conserves the complete stack');
+
+  // F. Two-by-two player crafting: four planks -> one crafting table; take output by click.
   await closeMenu(page);
   await command(page, '/clear @s');
   await command(page, '/give @s minecraft:oak_planks 4');
