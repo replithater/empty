@@ -1,0 +1,722 @@
+#!/usr/bin/env python3
+"""Apply the V38 progressive chunk-upload source and regression-test overlay."""
+
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parent.parent / "handoff" / "V37-26.2-Handoff-20261202" / "SOURCE" / "project"
+
+
+def read(rel: str) -> str:
+    p = ROOT / rel
+    if not p.is_file():
+        raise SystemExit(f"required source file missing: {rel}")
+    return p.read_text()
+
+
+def write(rel: str, value: str) -> None:
+    (ROOT / rel).write_text(value)
+
+
+def replace_once(src: str, old: str, new: str, label: str) -> str:
+    count = src.count(old)
+    if count != 1:
+        raise SystemExit(f"{label}: expected exactly one anchor, found {count}")
+    return src.replace(old, new, 1)
+
+
+# 1. Make upload budgets strict and expose the remaining per-frame allowance.
+budget = r'''package com.mojang.blaze3d.vertex;
+
+/**
+ * Per-frame allowance shared by all chunk vertex/index arenas during one GPU upload pass.
+ * Each record is one GPU copy operation; oversized meshes must be sliced by the caller.
+ */
+public final class GpuUploadBudget {
+   private final long maxBytes;
+   private final int maxAllocations;
+   private long uploadedBytes;
+   private int uploadedAllocations;
+
+   public GpuUploadBudget(final long maxBytes, final int maxAllocations) {
+      if (maxBytes < 0L) {
+         throw new IllegalArgumentException("maxBytes must be non-negative");
+      }
+      if (maxAllocations < 1) {
+         throw new IllegalArgumentException("maxAllocations must be at least one");
+      }
+      this.maxBytes = maxBytes;
+      this.maxAllocations = maxAllocations;
+   }
+
+   public static GpuUploadBudget unbounded() {
+      return new GpuUploadBudget(Long.MAX_VALUE, Integer.MAX_VALUE);
+   }
+
+   public boolean canUpload(final long bytes) {
+      if (bytes < 0L) {
+         throw new IllegalArgumentException("bytes must be non-negative");
+      }
+      return this.uploadedAllocations < this.maxAllocations
+         && bytes <= this.remainingBytes();
+   }
+
+   public void recordUpload(final long bytes) {
+      if (!this.canUpload(bytes)) {
+         throw new IllegalStateException("GPU upload budget exceeded");
+      }
+      this.uploadedBytes += bytes;
+      this.uploadedAllocations++;
+   }
+
+   public boolean isExhausted() {
+      return this.uploadedAllocations >= this.maxAllocations
+         || this.uploadedBytes >= this.maxBytes;
+   }
+
+   public long remainingBytes() {
+      return Math.max(0L, this.maxBytes - this.uploadedBytes);
+   }
+
+   public int remainingAllocations() {
+      return Math.max(0, this.maxAllocations - this.uploadedAllocations);
+   }
+
+   public long uploadedBytes() {
+      return this.uploadedBytes;
+   }
+
+   public int uploadedAllocations() {
+      return this.uploadedAllocations;
+   }
+}
+'''
+write("game/src/main/java/com/mojang/blaze3d/vertex/GpuUploadBudget.java", budget)
+
+
+# 2. Give staging backends explicit copy alignment and support bounded handle subranges.
+staging_rel = "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.java"
+staging = read(staging_rel)
+old_try_append = '''   public StagingBuffer.@Nullable BufferHandle tryAppend(final ByteBuffer buffer) {
+      int writeOffset = this.nextWriteOffset;
+      int bufferSize = buffer.remaining();
+      ByteBuffer writeBuffer = this.getWriteBuffer();
+      if (bufferSize > writeBuffer.capacity()) {
+         throw new IllegalArgumentException("Cannot fit allocation of size " + bufferSize + " into staging buffer of size " + writeBuffer.capacity());
+      }
+
+      if (bufferSize > writeBuffer.capacity() - writeOffset) {
+         return null;
+      }
+
+      MemoryUtil.memCopy(buffer, writeBuffer.position(writeOffset));
+      this.nextWriteOffset += bufferSize;
+      this.usedBufferCount++;
+      return new StagingBuffer.BufferHandle(writeOffset, bufferSize);
+   }'''
+new_try_append = '''   public StagingBuffer.@Nullable BufferHandle tryAppend(final ByteBuffer buffer) {
+      int bufferSize = buffer.remaining();
+      int alignment = this.copyAlignment();
+      if (alignment < 1 || (alignment & (alignment - 1)) != 0) {
+         throw new IllegalStateException("Staging copy alignment must be a positive power of two");
+      }
+
+      long alignedOffsetLong = ((long)this.nextWriteOffset + alignment - 1L) & ~(alignment - 1L);
+      long alignedSizeLong = ((long)bufferSize + alignment - 1L) & ~(alignment - 1L);
+      ByteBuffer writeBuffer = this.getWriteBuffer();
+      if (alignedSizeLong > writeBuffer.capacity()) {
+         throw new IllegalArgumentException("Cannot fit aligned allocation of size " + alignedSizeLong
+            + " into staging buffer of size " + writeBuffer.capacity());
+      }
+      if (alignedOffsetLong + alignedSizeLong > writeBuffer.capacity()) {
+         return null;
+      }
+
+      int writeOffset = (int)alignedOffsetLong;
+      int storedSize = (int)alignedSizeLong;
+      MemoryUtil.memCopy(buffer, writeBuffer.position(writeOffset));
+      for (int i = bufferSize; i < storedSize; ++i) {
+         writeBuffer.put(writeOffset + i, (byte)0);
+      }
+
+      this.nextWriteOffset = writeOffset + storedSize;
+      this.usedBufferCount++;
+      return new StagingBuffer.BufferHandle(writeOffset, storedSize);
+   }'''
+staging = replace_once(staging, old_try_append, new_try_append, "StagingBuffer.tryAppend")
+staging = replace_once(
+    staging,
+    "   protected abstract ByteBuffer getWriteBuffer();",
+    "   protected abstract ByteBuffer getWriteBuffer();\n\n   /** Alignment required by this backend's GPU copy operation. */\n   protected abstract int copyAlignment();",
+    "StagingBuffer.copyAlignment declaration",
+)
+staging = replace_once(
+    staging,
+    '''      protected ByteBuffer getWriteBuffer() {
+         return this.stagingBuffer;
+      }''',
+    '''      protected ByteBuffer getWriteBuffer() {
+         return this.stagingBuffer;
+      }
+
+      @Override
+      protected int copyAlignment() {
+         return 1;
+      }''',
+    "CPU staging alignment",
+)
+staging = replace_once(
+    staging,
+    '''      protected ByteBuffer getWriteBuffer() {
+         return this.currentBuffer;
+      }''',
+    '''      protected ByteBuffer getWriteBuffer() {
+         return this.currentBuffer;
+      }
+
+      @Override
+      protected int copyAlignment() {
+         // Vulkan vkCmdCopyBuffer requires source offset, destination offset and size
+         // to be multiples of four bytes. WebGPU's mapped-buffer path uses the same safe unit.
+         return 4;
+      }''',
+    "persistently mapped staging alignment",
+)
+staging = replace_once(
+    staging,
+    '''      public void copyTo(final StagingBuffer.BufferHandle srcBuffer, final GpuBuffer dstBuffer, final long dstOffset) {
+         srcBuffer.checkValidFor(StagingBuffer.this);
+         StagingBuffer.this.copyTo(this.encoder, dstBuffer, dstOffset, srcBuffer.offset, srcBuffer.size);
+      }''',
+    '''      public void copyTo(final StagingBuffer.BufferHandle srcBuffer, final GpuBuffer dstBuffer, final long dstOffset) {
+         this.copyTo(srcBuffer, dstBuffer, dstOffset, 0L, srcBuffer.size);
+      }
+
+      /** Copy a bounded subrange while retaining the original staging handle across frames. */
+      public void copyTo(final StagingBuffer.BufferHandle srcBuffer, final GpuBuffer dstBuffer,
+            final long dstOffset, final long sourceOffset, final long copySize) {
+         srcBuffer.checkValidFor(StagingBuffer.this);
+         if (sourceOffset < 0L || copySize < 0L || sourceOffset > srcBuffer.size
+               || copySize > srcBuffer.size - sourceOffset) {
+            throw new IllegalArgumentException("Staging copy range is outside its source handle");
+         }
+         int alignment = StagingBuffer.this.copyAlignment();
+         long absoluteSourceOffset = (long)srcBuffer.offset + sourceOffset;
+         if (absoluteSourceOffset % alignment != 0L || dstOffset % alignment != 0L
+               || copySize % alignment != 0L) {
+            throw new IllegalArgumentException("Staging copy range violates backend alignment of " + alignment);
+         }
+         StagingBuffer.this.copyTo(this.encoder, dstBuffer, dstOffset, absoluteSourceOffset, copySize);
+      }''',
+    "StagingBuffer.Uploader.copyTo overload",
+)
+write(staging_rel, staging)
+
+
+# 3. Replace whole-allocation uploads with persistent, budgeted upload cursors.
+uber_rel = "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
+uber = read(uber_rel)
+old_add = '''   public <U extends T> boolean addAllocation(final U allocationKey, final UberGpuBuffer.UploadCallback<U> callback, final ByteBuffer buffer) {
+      StagingBuffer.BufferHandle handle = this.stagingBuffer.tryAppend(buffer);
+      if (handle == null) {
+         return false;
+      }
+
+      UberGpuBuffer.StagedAllocationEntry<U> entry = new UberGpuBuffer.StagedAllocationEntry<>(handle, callback);
+      UberGpuBuffer.StagedAllocationEntry<? extends T> oldEntry = (UberGpuBuffer.StagedAllocationEntry<? extends T>)this.stagedAllocations
+         .put(allocationKey, entry);
+      if (oldEntry != null) {
+         oldEntry.close();
+      }
+
+      return true;
+   }'''
+new_add = '''   public <U extends T> boolean addAllocation(final U allocationKey, final UberGpuBuffer.UploadCallback<U> callback, final ByteBuffer buffer) {
+      StagingBuffer.BufferHandle handle = this.stagingBuffer.tryAppend(buffer);
+      if (handle == null) {
+         return false;
+      }
+
+      UberGpuBuffer.StagedAllocationEntry<U> entry = new UberGpuBuffer.StagedAllocationEntry<>(handle, callback);
+      UberGpuBuffer.StagedAllocationEntry<? extends T> oldEntry =
+         (UberGpuBuffer.StagedAllocationEntry<? extends T>)this.stagedAllocations.put(allocationKey, entry);
+      this.skippedStagedAllocations.remove(allocationKey);
+      if (oldEntry != null) {
+         this.releasePendingAllocation(oldEntry);
+         oldEntry.close();
+      }
+
+      return true;
+   }'''
+uber = replace_once(uber, old_add, new_add, "UberGpuBuffer.addAllocation")
+
+method_start_token = '''   public boolean uploadStagedAllocations(final GpuDevice gpuDevice, final StagingBuffer.Uploader uploader,
+         final GpuUploadBudget budget, final int maxUploadsThisTurn) {'''
+method_start = uber.find(method_start_token)
+if method_start < 0:
+    raise SystemExit("UberGpuBuffer upload method start not found")
+method_end = uber.find("\n   /** True when this arena has staged data waiting for the next GPU upload pass. */", method_start)
+if method_end < 0:
+    raise SystemExit("UberGpuBuffer upload method end marker not found")
+
+progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevice gpuDevice, final StagingBuffer.Uploader uploader,
+         final GpuUploadBudget budget, final int maxUploadsThisTurn) {
+      if (maxUploadsThisTurn < 1) {
+         throw new IllegalArgumentException("maxUploadsThisTurn must be at least one");
+      }
+      uploader.checkValidFor(this.stagingBuffer);
+      boolean newHeapCreatedOrDestroyed = false;
+      int uploadsThisTurn = 0;
+      int copyAlignment = this.stagingBuffer.copyAlignment();
+
+      try (Zone var22 = Profiler.get().zone("uploadStagedAllocations")) {
+         ObjectIterator<Entry<T, UberGpuBuffer.StagedAllocationEntry<? extends T>>> iterator =
+            this.stagedAllocations.entrySet().iterator();
+
+         while (iterator.hasNext() && uploadsThisTurn < maxUploadsThisTurn) {
+            Entry<T, UberGpuBuffer.StagedAllocationEntry<? extends T>> entry = iterator.next();
+            T key = entry.getKey();
+            boolean skipped = this.skippedStagedAllocations.contains(key);
+            UberGpuBuffer.StagedAllocationEntry<? extends T> staged = entry.getValue();
+            long allocationSize = staged.buffer.size();
+
+            // Cancellation drains staging ownership without spending the frame's GPU-copy budget.
+            if (skipped) {
+               iterator.remove();
+               this.skippedStagedAllocations.remove(key);
+               this.releasePendingAllocation(staged);
+               staged.close();
+               continue;
+            }
+
+            // Empty meshes still complete their replacement without issuing an invalid zero-byte copy.
+            if (allocationSize == 0L) {
+               iterator.remove();
+               this.freeAllocation(key);
+               runCallbackUnchecked(key, staged);
+               staged.close();
+               continue;
+            }
+
+            long remainingBytes = allocationSize - staged.uploadedBytes;
+            long copyBytes = Math.min(remainingBytes, budget.remainingBytes());
+            if (copyBytes < remainingBytes) {
+               copyBytes -= copyBytes % copyAlignment;
+            }
+            if (copyBytes <= 0L || !budget.canUpload(copyBytes)) {
+               staged.deferredFrames++;
+               continue;
+            }
+
+            // Allocate the replacement separately. The old live mesh remains in allocationMap
+            // until its final replacement slice has been queued.
+            if (staged.pendingAllocation == null) {
+               TlsfAllocator.Allocation allocation = null;
+               for (Pair<TlsfAllocator, UberGpuBuffer.UberGpuBufferHeap> node : this.nodes) {
+                  allocation = node.getFirst().allocate(allocationSize, this.alignSize);
+                  if (allocation != null) {
+                     break;
+                  }
+               }
+
+               if (allocation == null) {
+                  if (allocationSize > this.heapSize) {
+                     throw new IllegalStateException("Staged mesh of " + allocationSize
+                        + " bytes exceeds uber-buffer heap size " + this.heapSize);
+                  }
+                  try (Zone var25 = Profiler.get().zone("createNewHeap")) {
+                     String heapName = String.format(Locale.ROOT, "%s %d", this.name, this.nodes.size());
+                     UberGpuBuffer.UberGpuBufferHeap newHeap =
+                        new UberGpuBuffer.UberGpuBufferHeap(this.heapSize, gpuDevice, this.bufferUsage, heapName);
+                     TlsfAllocator newTlsfAllocator = new TlsfAllocator(newHeap);
+                     this.nodes.add(new Pair<>(newTlsfAllocator, newHeap));
+                     allocation = newTlsfAllocator.allocate(allocationSize, this.alignSize);
+                     newHeapCreatedOrDestroyed = true;
+                  }
+               }
+               if (allocation == null) {
+                  staged.deferredFrames++;
+                  continue;
+               }
+               staged.pendingAllocation = allocation;
+            }
+
+            TlsfAllocator.Allocation pending = staged.pendingAllocation;
+            TlsfAllocator.Heap allocationHeap = pending.getHeap();
+            GpuBuffer destination = ((UberGpuBuffer.UberGpuBufferHeap)allocationHeap).gpuBuffer;
+            long destinationOffset = pending.getOffsetFromHeap() + staged.uploadedBytes;
+            uploader.copyTo(staged.buffer, destination, destinationOffset, staged.uploadedBytes, copyBytes);
+            staged.uploadedBytes += copyBytes;
+            budget.recordUpload(copyBytes);
+            uploadsThisTurn++;
+
+            if (staged.uploadedBytes == allocationSize) {
+               iterator.remove();
+               staged.pendingAllocation = null;
+               this.freeAllocation(key);
+               this.allocationMap.put(key, pending);
+               this.allocatedBytes += pending.getSize();
+               try {
+                  runCallbackUnchecked(key, staged);
+               } finally {
+                  staged.close();
+               }
+            } else {
+               staged.deferredFrames++;
+            }
+         }
+      }
+
+      // Do not release completely-free heaps while staged replacements remain deferred.
+      if (this.stagedAllocations.isEmpty()) {
+         this.skippedStagedAllocations.clear();
+         return this.releaseCompletelyFreeHeaps() || newHeapCreatedOrDestroyed;
+      }
+      return newHeapCreatedOrDestroyed;
+   }
+'''
+uber = uber[:method_start] + progressive_method + uber[method_end:]
+
+# Add the pending-allocation release helper beside the existing allocation lookup API.
+lookup_anchor = '''   public TlsfAllocator.@Nullable Allocation getAllocation(final T allocationKey) {'''
+release_helper = '''   private void releasePendingAllocation(final UberGpuBuffer.StagedAllocationEntry<?> staged) {
+      TlsfAllocator.Allocation allocation = staged.pendingAllocation;
+      if (allocation == null) {
+         return;
+      }
+      for (Pair<TlsfAllocator, UberGpuBuffer.UberGpuBufferHeap> node : this.nodes) {
+         if (node.getSecond() == allocation.getHeap()) {
+            node.getFirst().free(allocation);
+            break;
+         }
+      }
+      staged.pendingAllocation = null;
+   }
+
+'''
+uber = replace_once(uber, lookup_anchor, release_helper + lookup_anchor, "pending allocation release helper")
+
+# Track remaining bytes and partial-upload queue age through the existing debug surface.
+old_staged_bytes = '''   public long eaglerStagedBytes() {
+      long bytes = 0L;
+      for (UberGpuBuffer.StagedAllocationEntry<? extends T> entry : this.stagedAllocations.values()) {
+         bytes += entry.buffer.size();
+      }
+      return bytes;
+   }'''
+new_staged_bytes = '''   public long eaglerStagedBytes() {
+      long bytes = 0L;
+      for (UberGpuBuffer.StagedAllocationEntry<? extends T> entry : this.stagedAllocations.values()) {
+         bytes += entry.buffer.size() - entry.uploadedBytes;
+      }
+      return bytes;
+   }
+
+   @VisibleForDebug
+   public int eaglerPartialUploadCount() {
+      int count = 0;
+      for (UberGpuBuffer.StagedAllocationEntry<? extends T> entry : this.stagedAllocations.values()) {
+         if (entry.uploadedBytes > 0L) {
+            ++count;
+         }
+      }
+      return count;
+   }
+
+   @VisibleForDebug
+   public long eaglerOldestPendingUploadAgeFrames() {
+      long oldest = 0L;
+      for (UberGpuBuffer.StagedAllocationEntry<? extends T> entry : this.stagedAllocations.values()) {
+         oldest = Math.max(oldest, entry.deferredFrames);
+      }
+      return oldest;
+   }
+
+   @VisibleForDebug
+   public long eaglerOldestPendingUploadBytes() {
+      long oldestBytes = 0L;
+      long oldestAge = -1L;
+      for (UberGpuBuffer.StagedAllocationEntry<? extends T> entry : this.stagedAllocations.values()) {
+         if (entry.deferredFrames > oldestAge) {
+            oldestAge = entry.deferredFrames;
+            oldestBytes = entry.buffer.size() - entry.uploadedBytes;
+         }
+      }
+      return oldestBytes;
+   }'''
+uber = replace_once(uber, old_staged_bytes, new_staged_bytes, "remaining staged bytes and partial telemetry")
+
+old_close = '''   @Override
+   public void close() {
+      this.stagedAllocations.values().forEach(UberGpuBuffer.StagedAllocationEntry::close);
+      this.stagedAllocations.clear();
+      this.skippedStagedAllocations.clear();
+      this.allocationMap.clear();
+      this.allocatedBytes = 0L;
+
+      for (Pair<TlsfAllocator, UberGpuBuffer.UberGpuBufferHeap> node : this.nodes) {
+         ((UberGpuBuffer.UberGpuBufferHeap)node.getSecond()).gpuBuffer.close();
+      }
+
+      this.nodes.clear();
+   }'''
+new_close = '''   @Override
+   public void close() {
+      for (UberGpuBuffer.StagedAllocationEntry<? extends T> staged : this.stagedAllocations.values()) {
+         this.releasePendingAllocation(staged);
+         staged.close();
+      }
+      this.stagedAllocations.clear();
+      this.skippedStagedAllocations.clear();
+      this.allocationMap.clear();
+      this.allocatedBytes = 0L;
+
+      for (Pair<TlsfAllocator, UberGpuBuffer.UberGpuBufferHeap> node : this.nodes) {
+         ((UberGpuBuffer.UberGpuBufferHeap)node.getSecond()).gpuBuffer.close();
+      }
+
+      this.nodes.clear();
+   }'''
+uber = replace_once(uber, old_close, new_close, "UberGpuBuffer.close")
+old_record = '''   private record StagedAllocationEntry<T>(StagingBuffer.BufferHandle buffer, UberGpuBuffer.@Nullable UploadCallback<T> callback) implements AutoCloseable {
+      @Override
+      public void close() {
+         this.buffer.close();
+      }
+   }'''
+new_record = '''   private static final class StagedAllocationEntry<T> implements AutoCloseable {
+      final StagingBuffer.BufferHandle buffer;
+      final UberGpuBuffer.@Nullable UploadCallback<T> callback;
+      long uploadedBytes;
+      long deferredFrames;
+      TlsfAllocator.@Nullable Allocation pendingAllocation;
+
+      StagedAllocationEntry(final StagingBuffer.BufferHandle buffer,
+            final UberGpuBuffer.@Nullable UploadCallback<T> callback) {
+         this.buffer = buffer;
+         this.callback = callback;
+      }
+
+      @Override
+      public void close() {
+         this.buffer.close();
+      }
+   }'''
+uber = replace_once(uber, old_record, new_record, "mutable progressive upload record")
+write(uber_rel, uber)
+
+
+# 4. Update the fake backend and tests to exercise real incremental state transitions.
+stub_rel = "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java"
+stub = r'''package com.mojang.blaze3d.vertex;
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import java.nio.ByteBuffer;
+
+public class StagingBuffer {
+   private int liveHandles;
+   private int copies;
+   private long copiedBytes;
+   private long lastSourceOffset;
+   private long lastDestinationOffset;
+
+   public BufferHandle tryAppend(ByteBuffer buffer) {
+      liveHandles++;
+      return new BufferHandle(this, buffer.remaining());
+   }
+
+   public int copyAlignment() { return 1; }
+   public Uploader startUploading() { return new Uploader(); }
+   public int liveHandles() { return liveHandles; }
+   public int copies() { return copies; }
+   public long copiedBytes() { return copiedBytes; }
+   public long lastSourceOffset() { return lastSourceOffset; }
+   public long lastDestinationOffset() { return lastDestinationOffset; }
+
+   public class BufferHandle implements AutoCloseable {
+      final long n;
+      boolean closed;
+      final StagingBuffer parent;
+      public BufferHandle(StagingBuffer parent, long n) { this.parent = parent; this.n = n; }
+      public long size() { return n; }
+      public void close() {
+         if (!closed) {
+            closed = true;
+            parent.liveHandles--;
+         }
+      }
+   }
+
+   public class Uploader implements AutoCloseable {
+      public void checkValidFor(StagingBuffer staging) {
+         if (staging != StagingBuffer.this) throw new IllegalArgumentException();
+      }
+      public void copyTo(BufferHandle handle, GpuBuffer buffer, long destinationOffset) {
+         copyTo(handle, buffer, destinationOffset, 0L, handle.size());
+      }
+      public void copyTo(BufferHandle handle, GpuBuffer buffer, long destinationOffset,
+            long sourceOffset, long copySize) {
+         if (handle.closed || sourceOffset < 0L || copySize < 0L
+               || sourceOffset + copySize > handle.size()) throw new IllegalArgumentException();
+         copies++;
+         copiedBytes += copySize;
+         lastSourceOffset = sourceOffset;
+         lastDestinationOffset = destinationOffset;
+      }
+      public void close() {}
+   }
+}
+'''
+write(stub_rel, stub)
+
+# The existing budget suite must now reject oversized whole allocations; progress is provided by slices.
+budget_test_rel = "tools/v37-gpu-upload-budget-tests/GpuUploadBudgetTest.java"
+budget_test = read(budget_test_rel)
+old_oversize_test = '''      GpuUploadBudget oversized = new GpuUploadBudget(1024L, 4);
+      check(oversized.canUpload(8192L), "oversized first allocation always progresses");
+      oversized.recordUpload(8192L);
+      check(!oversized.canUpload(1L), "oversized first allocation exhausts byte allowance");
+      check(oversized.isExhausted(), "oversized first allocation reports exhausted");'''
+new_oversize_test = '''      GpuUploadBudget oversized = new GpuUploadBudget(1024L, 4);
+      check(!oversized.canUpload(8192L), "oversized whole allocation is rejected");
+      check(oversized.canUpload(1024L), "bounded first slice fits the strict byte allowance");
+      oversized.recordUpload(1024L);
+      check(!oversized.canUpload(1L), "bounded slice exhausts byte allowance");
+      check(oversized.isExhausted(), "strict byte allowance reports exhausted");
+      check(oversized.remainingBytes() == 0L, "remaining bytes report zero at the limit");
+      check(oversized.remainingAllocations() == 3, "remaining copy operations are exposed");'''
+budget_test = replace_once(budget_test, old_oversize_test, new_oversize_test, "strict oversized budget test")
+write(budget_test_rel, budget_test)
+
+# A focused test compiles the actual UberGpuBuffer against a fake staging backend.
+progressive_test_rel = "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java"
+progressive_test = r'''import com.mojang.blaze3d.vertex.*;
+import com.mojang.blaze3d.systems.GpuDevice;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class ProgressiveUploadTest {
+   private static void check(boolean condition, String message) {
+      if (!condition) throw new AssertionError(message);
+   }
+
+   private static ByteBuffer bytes(int size) {
+      return ByteBuffer.allocate(size);
+   }
+
+   public static void main(String[] args) {
+      StagingBuffer staging = new StagingBuffer();
+      UberGpuBuffer<String> arena = new UberGpuBuffer<>("progressive", 1, 16 * 1024 * 1024, 1, staging);
+      GpuDevice device = new GpuDevice();
+      List<String> callbacks = new ArrayList<>();
+
+      check(arena.addAllocation("section", callbacks::add, bytes(1024 * 1024)), "stage initial mesh");
+      try (StagingBuffer.Uploader uploader = staging.startUploading()) {
+         arena.uploadStagedAllocations(device, uploader, GpuUploadBudget.unbounded());
+      }
+      TlsfAllocator.Allocation oldMesh = arena.getAllocation("section");
+      check(oldMesh != null, "initial mesh is live");
+
+      int callbacksBeforeReplacement = callbacks.size();
+      check(arena.addAllocation("section", callbacks::add, bytes(5 * 1024 * 1024)), "stage large replacement");
+
+      GpuUploadBudget frameOne = new GpuUploadBudget(2L * 1024 * 1024, 4);
+      try (StagingBuffer.Uploader uploader = staging.startUploading()) {
+         arena.uploadStagedAllocations(device, uploader, frameOne, 8);
+      }
+      check(frameOne.uploadedBytes() == 2L * 1024 * 1024, "first frame uploads only its slice budget");
+      check(arena.getAllocation("section") == oldMesh, "old mesh stays live after first partial slice");
+      check(arena.eaglerPartialUploadCount() == 1, "partial upload remains represented in queue");
+      check(staging.liveHandles() == 1, "source staging handle remains live across frames");
+      check(callbacks.size() == callbacksBeforeReplacement, "replacement callback waits for final slice");
+
+      GpuUploadBudget frameTwo = new GpuUploadBudget(2L * 1024 * 1024, 4);
+      try (StagingBuffer.Uploader uploader = staging.startUploading()) {
+         arena.uploadStagedAllocations(device, uploader, frameTwo, 8);
+      }
+      check(arena.getAllocation("section") == oldMesh, "old mesh stays live after second partial slice");
+      check(arena.eaglerStagedBytes() == 1024L * 1024, "staged-byte telemetry reports remaining bytes");
+
+      GpuUploadBudget frameThree = new GpuUploadBudget(2L * 1024 * 1024, 4);
+      try (StagingBuffer.Uploader uploader = staging.startUploading()) {
+         arena.uploadStagedAllocations(device, uploader, frameThree, 8);
+      }
+      TlsfAllocator.Allocation newMesh = arena.getAllocation("section");
+      check(newMesh != null && newMesh != oldMesh, "new mesh swaps in only after final slice");
+      check(frameThree.uploadedBytes() == 1024L * 1024, "last frame uploads only the tail");
+      check(arena.eaglerStagedAllocationCount() == 0, "completed staged entry is removed");
+      check(staging.liveHandles() == 0, "staging handle closes exactly after completion");
+      check(callbacks.size() == callbacksBeforeReplacement + 1, "replacement callback fires exactly once");
+      check(staging.copies() == 4, "one initial upload plus three progressive copies");
+      check(staging.copiedBytes() == 6L * 1024 * 1024, "all source bytes copied exactly once");
+
+      // Cancellation after an initial slice releases its staging and pending-allocation ownership.
+      check(arena.addAllocation("cancel", callbacks::add, bytes(4 * 1024 * 1024)), "stage cancellable mesh");
+      try (StagingBuffer.Uploader uploader = staging.startUploading()) {
+         arena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(1024 * 1024, 4), 8);
+      }
+      check(arena.eaglerPartialUploadCount() == 1, "cancellable mesh has a pending first slice");
+      int beforeCancelCallbacks = callbacks.size();
+      arena.removeAllocation("cancel");
+      try (StagingBuffer.Uploader uploader = staging.startUploading()) {
+         arena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 8);
+      }
+      check(arena.eaglerStagedAllocationCount() == 0, "cancelled staged entry is reclaimed without GPU budget");
+      check(staging.liveHandles() == 0, "cancelled staging handle is released");
+      check(callbacks.size() == beforeCancelCallbacks, "cancelled upload does not fire callback");
+
+      System.out.println("ProgressiveUploadTest PASS copies=" + staging.copies()
+         + " copiedBytes=" + staging.copiedBytes());
+   }
+}
+'''
+write(progressive_test_rel, progressive_test)
+
+runner_rel = "tools/v37-gpu-upload-budget-tests/run-tests.sh"
+runner = read(runner_rel)
+runner = replace_once(
+    runner,
+    '''  "$ROOT/tools/v37-gpu-upload-budget-tests/ActualUberGpuBufferTest.java"''',
+    '''  "$ROOT/tools/v37-gpu-upload-budget-tests/ActualUberGpuBufferTest.java" \\
+  "$ROOT/tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java"''',
+    "include progressive upload test in javac command",
+)
+runner = replace_once(
+    runner,
+    '''java -cp "$TMP" ActualUberGpuBufferTest
+python3''',
+    '''java -cp "$TMP" ActualUberGpuBufferTest
+java -cp "$TMP" ProgressiveUploadTest
+python3''',
+    "run progressive upload test",
+)
+write(runner_rel, runner)
+
+# Keep source guards aligned with the intended V38 contract rather than V37's oversized exception.
+guards_rel = "tools/v37-gpu-upload-budget-tests/source-guards.py"
+guards = r'''#!/usr/bin/env python3
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+budget = (root / "game/src/main/java/com/mojang/blaze3d/vertex/GpuUploadBudget.java").read_text()
+staging = (root / "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text()
+uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java").read_text()
+dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
+
+assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
+assert "remainingBytes()" in budget and "remainingAllocations()" in budget, "strict budget must expose remaining allowance"
+assert "copyAlignment()" in staging, "staging backends must declare GPU-copy alignment"
+assert "public void copyTo(final StagingBuffer.BufferHandle srcBuffer, final GpuBuffer dstBuffer," in staging, "subrange staging copy overload missing"
+assert "staged.uploadedBytes" in uber, "progressive cursor missing"
+assert "staged.pendingAllocation" in uber, "replacement allocation must remain private until complete"
+assert "this.freeAllocation(key);" in uber, "completed replacement must retire previous live allocation"
+assert "eaglerPartialUploadCount()" in uber, "partial upload telemetry missing"
+assert "eaglerOldestPendingUploadAgeFrames()" in uber, "pending age telemetry missing"
+assert "eaglerOldestPendingUploadBytes()" in uber, "oldest remaining-byte telemetry missing"
+assert "GPU_UPLOADS_PER_ARENA_TURN" in dispatcher, "six-lane upload fairness must be retained"
+assert "this.gpuUploadArenaCursor" in dispatcher, "rotating upload-lane start must be retained"
+print("V38 progressive upload source guards PASS")
+'''
+write(guards_rel, guards)
+
+print("V38 progressive GPU uploads and regression tests applied.")
