@@ -120,7 +120,7 @@ jobs:
             // The game UI is rendered into WebGL. Detect actual menu transitions
             // using pixel signatures rather than fixed sleep durations.
             const readScreenSignature = async () => {
-              const png = await page.screenshot({ type: 'png', timeout: 20000 });
+              const png = await page.screenshot({ type: 'png', timeout: 60000 });
               return await page.evaluate(async encoded => {
                 const image = new Image();
                 image.src = 'data:image/png;base64,' + encoded;
@@ -154,9 +154,17 @@ jobs:
 
             const waitForScreen = async (label, predicate, timeoutMs) => {
               const started = Date.now();
-              let last = null, nextLog = 0;
+              let last = null, lastCaptureError = null, nextLog = 0;
               while (Date.now() - started < timeoutMs) {
-                last = await readScreenSignature();
+                try {
+                  last = await readScreenSignature();
+                  lastCaptureError = null;
+                } catch (error) {
+                  lastCaptureError = String(error);
+                  console.log('[stability] Screen capture retry for ' + label + ': ' + lastCaptureError);
+                  await page.waitForTimeout(2000);
+                  continue;
+                }
                 if (predicate(last)) {
                   console.log('[stability] Detected ' + label + ' screen:', JSON.stringify(last));
                   return last;
@@ -168,7 +176,8 @@ jobs:
                 await page.waitForTimeout(2000);
               }
               throw new Error('Timed out waiting for ' + label + ' screen after ' + timeoutMs +
-                ' ms; last signature=' + JSON.stringify(last));
+                ' ms; last signature=' + JSON.stringify(last) +
+                '; last capture error=' + (lastCaptureError || 'none'));
             };
 
             const saveAndReload = async (label, options = {}) => {
@@ -283,7 +292,7 @@ jobs:
             const startedAt = new Date().toISOString();
             const telemetry = [];
             let deathDuringMovement = false;
-            const deathPattern = /\[CHAT\].*\b(?:drowned|was slain|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\b/i;
+            const deathPattern = /\[CHAT\].*\b(?:drowned|was slain|was shot|was killed|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\b/i;
             console.log('[stability] Starting 10-minute input route at', startedAt);
 
             for (let i = 0; i < cycles; i++) {
