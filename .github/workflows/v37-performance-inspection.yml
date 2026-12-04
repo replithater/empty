@@ -28,64 +28,58 @@ jobs:
           echo "$ARCHIVE_SHA256  $RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" | sha256sum --check
           mkdir -p handoff
           unzip -q "$RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" -d handoff
-      - name: Extract V38 plan and upload lifecycle call sites
+      - name: Extract exact upload loop, staging-full path, and EEP references
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
           import re
-          root = Path("handoff/V37-26.2-Handoff-20261202")
-          project = root / "SOURCE/project"
-          for rel in ["PLAN/V38-NEXT-PLAN.md", "PLAN/GAMEPLAY-AB-TEST.md",
-                      "PLAN/CURRENT-STATE.md", "V37-README.md"]:
-              p = root / rel
-              if p.exists():
-                  print(f"\n========== PLAN {rel} ==========")
-                  print(p.read_text(errors="replace"))
-
-          specs = [
-              ("game/src/main/java/net/minecraft/client/renderer/StagedVertexBuffer.java",
-               [r"addAllocation",r"upload",r"freeVertexData",r"vertexBufferSize",r"indexBufferSize"]),
-              ("game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java",
-               [r"uploadAllPendingUploads",r"uploadSectionLayer",r"forcedGpuUploadDrains",
-                r"addAllocation",r"stagingBuffer",r"tryAppend",r"hasStagedAllocations"]),
-              ("game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java",
-               [r"uploadPending",r"drain",r"force"]),
-              ("game/src/main/java/com/mojang/blaze3d/vertex/MappableRingBuffer.java",
-               [r"rotate",r"currentBuffer"]),
-              ("game/src/main/java/com/mojang/blaze3d/buffers/GpuBuffer.java",
-               [r"slice"]),
-              ("game/src/main/java/com/mojang/blaze3d/buffers/GpuBufferSlice.java",
-               [r"offset",r"length"]),
-              ("game/src/main/java/com/mojang/blaze3d/vulkan/VulkanCommandEncoder.java",
-               [r"copyToBuffer"]),
-              ("tools/v37-gpu-upload-budget-tests/GpuUploadBudgetTest.java", [r".*"]),
-          ]
-          for rel, names in specs:
-              p = project / rel
-              if not p.exists():
-                  print(f"\nMISSING {rel}")
-                  continue
-              lines = p.read_text(errors="replace").splitlines()
-              print(f"\n========== SOURCE {rel} ({len(lines)} lines) ==========")
-              emitted = set()
-              for pat in names:
-                  hits = [i for i,x in enumerate(lines) if re.search(pat,x,re.I)]
-                  for i in hits[:15]:
-                      lo, hi = max(0,i-14), min(len(lines),i+30)
-                      if any(j in emitted for j in range(lo,hi)):
-                          continue
-                      print(f"@@ lines {lo+1}-{hi}")
-                      for j in range(lo,hi):
-                          print(f"{j+1:5}: {lines[j]}")
-                          emitted.add(j)
-          print("\n========== V37 GPU TEST RUNNER ==========")
-          for rel in ["SOURCE/tools/v37-gpu-upload-budget-tests/run.sh",
-                      "SOURCE/tools/v37-gpu-upload-budget-tests/README.md",
-                      "SOURCE/BUILD/run-source-tests.sh"]:
-              p = root / rel
-              if p.exists():
-                  print(f"\n--- {rel} ---")
-                  print(p.read_text(errors="replace")[:30000])
+          root=Path("handoff/V37-26.2-Handoff-20261202")
+          project=root/"SOURCE/project"
+          specs={
+            "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java":[(568,650),(1100,1280)],
+            "game/src/main/java/net/minecraft/client/renderer/StagedVertexBuffer.java":[(94,128),(130,250)],
+            "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java":[(1,310)],
+            "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.java":[(1,220)],
+            "game/src/main/java/com/mojang/blaze3d/vertex/GpuUploadBudget.java":[(1,120)],
+            "game/src/main/java/com/mojang/blaze3d/vulkan/VulkanCommandEncoder.java":[(580,610)],
+            "platform-teavm/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerPool.java":[(1,220)],
+            "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerRuntime.java":[(1,260)]
+          }
+          for rel,ranges in specs.items():
+            p=project/rel
+            if not p.exists():
+              print(f"\nMISSING {rel}")
+              continue
+            lines=p.read_text(errors="replace").splitlines()
+            print(f"\n========== FULL RANGES {rel} ==========")
+            for start,end in ranges:
+              print(f"@@ {start}-{min(end,len(lines))}")
+              for n in range(start,min(end,len(lines))+1):
+                print(f"{n:5}: {lines[n-1]}")
+          print("\n========== UPLOAD TEST DIRECTORY ==========")
+          p=project/"tools/v37-gpu-upload-budget-tests"
+          if p.exists():
+            for f in sorted(p.rglob("*")):
+              if f.is_file():
+                print(f"--- {f.relative_to(project)} ({f.stat().st_size} bytes) ---")
+                if f.suffix in {".java",".sh",".md"}:
+                  print(f.read_text(errors="replace")[:30000])
+          print("\n========== SOURCE TEST RUNNER ==========")
+          p=root/"BUILD/run-source-tests.sh"
+          if p.exists(): print(p.read_text(errors="replace"))
+          print("\n========== EEP TERM SEARCH ==========")
+          hits=0
+          for p in project.rglob("*"):
+            if not p.is_file() or p.suffix.lower() not in {".java",".md",".js",".ts",".json",".properties"}: continue
+            try: lines=p.read_text(errors="replace").splitlines()
+            except OSError: continue
+            for n,line in enumerate(lines,1):
+              if re.search(r"\bEEP\b",line,re.I):
+                print(f"{p.relative_to(project)}:{n}:{line[:240]}")
+                hits+=1
+                if hits>=100: break
+            if hits>=100: break
+          print(f"EEP_MATCHES_SHOWN={hits}")
           PY
