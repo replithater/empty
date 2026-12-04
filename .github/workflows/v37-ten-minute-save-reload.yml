@@ -102,6 +102,16 @@ jobs:
             const pageErrors = [];
             const consoleErrors = [];
             const failedRequests = [];
+            const takeEvidenceScreenshot = async path => {
+              try {
+                await page.screenshot({ path, timeout: 120000 });
+                console.log('[stability] Evidence screenshot captured:', path);
+              } catch (error) {
+                // Evidence capture must not abort the gameplay/save/reload test;
+                // Chromium font readiness can stall while SwiftShader is overloaded.
+                console.log('[stability] Evidence screenshot unavailable:', path, String(error));
+              }
+            };
             page.on('pageerror', error => pageErrors.push(String(error.stack || error)));
             page.on('console', message => {
               if (message.type() === 'error') consoleErrors.push(message.text());
@@ -193,7 +203,7 @@ jobs:
               epks: window.__eaglerInlineEPKLoaded || {},
               logs: Array.isArray(window.__log) ? window.__log.slice(-100) : []
             }));
-            await page.screenshot({ path: 'stability-results/v37-after-ten-minute-play.png' });
+            await takeEvidenceScreenshot('stability-results/v37-after-ten-minute-play.png');
             console.log('[stability] Ten-minute result:', JSON.stringify(afterTenMinutes));
             const deathMessage = afterTenMinutes.logs
               .map(line => String(line))
@@ -220,35 +230,64 @@ jobs:
                 terrainReady: window.__eaglerTerrainReady === true
               }));
               console.log('[stability] Readiness before respawn:', JSON.stringify(beforeRespawn));
-              await page.mouse.click(720, 471);
-              await page.waitForTimeout(8000);
-              const afterRespawn = await page.evaluate(() => ({
-                worldReady: window.__eaglerWorldReady === true,
-                terrainReady: window.__eaglerTerrainReady === true,
-                shellError: window.__err || null,
-                crash: !!document.querySelector('._eaglercraftX_crash_element')
-              }));
-              console.log('[stability] State after respawn:', JSON.stringify(afterRespawn));
-              await page.screenshot({ path: 'stability-results/v37-after-respawn.png' });
-              if (!afterRespawn.worldReady || !afterRespawn.terrainReady ||
-                  afterRespawn.shellError || afterRespawn.crash) {
-                throw new Error('Respawn did not return to the loaded terrain-ready world');
+              let respawnedAndPaused = false;
+              for (let attempt = 1; attempt <= 3; attempt++) {
+                const deathsBefore = await page.evaluate(() => {
+                  const re = /\\[CHAT\\].*\\b(?:drowned|was slain|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\\b/i;
+                  return Array.isArray(window.__log) ? window.__log.filter(line => re.test(String(line))).length : 0;
+                });
+                // The Respawn action is the upper death-screen button. Escape is
+                // sent immediately after the game resumes to avoid a nearby mob
+                // killing the player again before the pause menu is opened.
+                await page.mouse.click(720, 471);
+                await page.waitForTimeout(500);
+                await page.keyboard.press('Escape');
+                await page.waitForTimeout(500);
+                const afterRespawn = await page.evaluate(() => {
+                  const re = /\\[CHAT\\].*\\b(?:drowned|was slain|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\\b/i;
+                  const logs = Array.isArray(window.__log) ? window.__log : [];
+                  return {
+                    worldReady: window.__eaglerWorldReady === true,
+                    terrainReady: window.__eaglerTerrainReady === true,
+                    shellError: window.__err || null,
+                    crash: !!document.querySelector('._eaglercraftX_crash_element'),
+                    deathCount: logs.filter(line => re.test(String(line))).length
+                  };
+                });
+                console.log('[stability] Respawn/pause attempt', attempt, JSON.stringify(afterRespawn));
+                if (!afterRespawn.worldReady || !afterRespawn.terrainReady ||
+                    afterRespawn.shellError || afterRespawn.crash) {
+                  throw new Error('Respawn did not return to the loaded terrain-ready world');
+                }
+                if (afterRespawn.deathCount <= deathsBefore) {
+                  respawnedAndPaused = true;
+                  break;
+                }
+                console.log('[stability] Player died again before pause; retrying respawn immediately.');
               }
+              if (!respawnedAndPaused) {
+                throw new Error('Could not keep the player alive long enough to open the pause menu');
+              }
+              await takeEvidenceScreenshot('stability-results/v37-after-respawn.png');
             }
 
             // Remove only the auto-create flag before returning to title; it must
             // not generate a replacement world on the next title-screen visit.
             await page.evaluate(() => { window.__eaglerAutoTest = null; });
-            await page.mouse.click(720, 450);
-            await page.keyboard.press('Escape');
-            await page.waitForTimeout(1200);
-            await page.screenshot({ path: 'stability-results/v37-pause-menu-before-save.png' });
+            if (!deathDuringMovement) {
+              await page.mouse.click(720, 450);
+              await page.keyboard.press('Escape');
+              await page.waitForTimeout(1200);
+            }
+            // When a death was handled above, Escape already opened the pause
+            // menu immediately after respawn; do not spend another second in-world.
+            await takeEvidenceScreenshot('stability-results/v37-pause-menu-before-save.png');
             // Pause-menu probe evidence confirms the bottom full-width button:
             // "Save and Quit to Title", center x=720,y=513 at 1440x900.
             await page.mouse.click(720, 513);
             console.log('[stability] Clicked normal Pause -> Save and Quit to Title.');
             await page.waitForTimeout(15000);
-            await page.screenshot({ path: 'stability-results/v37-title-after-save-quit.png' });
+            await takeEvidenceScreenshot('stability-results/v37-title-after-save-quit.png');
             // Clear the harness readiness markers only after the save/quit action.
             // The reload must set them again; otherwise a stale true value from
             // the first world could make the reload wait pass immediately.
@@ -262,13 +301,13 @@ jobs:
             // Open the saved-world selection screen before selecting any row.
             await page.mouse.click(720, 400);
             await page.waitForTimeout(2500);
-            await page.screenshot({ path: 'stability-results/v37-world-select-before-reload.png' });
+            await takeEvidenceScreenshot('stability-results/v37-world-select-before-reload.png');
 
             // Select the first saved-world entry and invoke the real list-entry
             // keyboard selection action (Enter -> joinWorld()).
             await page.mouse.click(720, 72);
             await page.waitForTimeout(600);
-            await page.screenshot({ path: 'stability-results/v37-world-select-selected.png' });
+            await takeEvidenceScreenshot('stability-results/v37-world-select-selected.png');
             await page.keyboard.press('Enter');
             console.log('[stability] Selected first saved-world entry and invoked Enter/joinWorld().');
 
