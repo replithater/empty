@@ -48,8 +48,8 @@ jobs:
           project = Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project")
           root = project / "game/src/main/java"
           patterns = re.compile(
-              r"addSectionBuffersToUberBuffer|uploadTerrainBuffersToGpu\\(true\\)|"
-              r"tryAppend\\(|reportGpuUploadStats|playerPriority|workerResult|resultQueue|"
+              r"addSectionBuffersToUberBuffer|uploadTerrainBuffersToGpu\(true\)|"
+              r"tryAppend\(|reportGpuUploadStats|playerPriority|workerResult|resultQueue|"
               r"workerResults|staging-buffer-full|forcedGpuUploadDrains",
               re.I,
           )
