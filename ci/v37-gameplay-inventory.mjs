@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const results = [];
 const screenshotsDir = 'gameplay-results';
+let activePage = null;
 
 function assert(condition, message, data = undefined) {
   const row = { name: message, pass: !!condition };
@@ -187,6 +188,7 @@ async function run() {
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 1
   });
+  activePage = page;
 
   const pageErrors = [];
   const consoleErrors = [];
@@ -229,16 +231,16 @@ async function run() {
   assert(true, 'normal generated world joined and terrain became ready');
 
   const initialFocus = await focusGame(page);
-  const survivalProbe = await page.evaluate(() => ({
+  const survivalProbe = await page.evaluate((focus) => ({
     worldReady: window.__eaglerWorldReady === true,
     terrainReady: window.__eaglerTerrainReady === true,
     gameReady: window.__eaglerGameReady === true,
     settings: window.__eaglerAutotestSettings,
-    initialFocus,
+    initialFocus: focus,
     pointerLocked: !!document.pointerLockElement,
     activeElement: document.activeElement?.tagName || null,
     keyEvents: window.__qaKeyEvents
-  }));
+  }), initialFocus);
   assert(survivalProbe.settings && survivalProbe.settings.renderDistance === 8,
     'QA world is explicitly set to eight render-distance chunks', survivalProbe.settings);
   assert(survivalProbe.settings.seed === '20261204',
@@ -691,6 +693,17 @@ run().catch(async error => {
       results,
       at: new Date().toISOString()
     }, null, 2));
+    if (activePage) {
+      const diagnostic = await activePage.evaluate(() => ({
+        activeElement: document.activeElement?.tagName || null,
+        pointerLocked: !!document.pointerLockElement,
+        keyEvents: window.__qaKeyEvents || [],
+        inventoryState: window.__eaglerInventoryState || null,
+        gameReady: window.__eaglerGameReady === true
+      })).catch(e => ({ diagnosticError: String(e) }));
+      fs.writeFileSync(path.join(screenshotsDir, 'gameplay-input-diagnostics.json'), JSON.stringify(diagnostic, null, 2));
+      await activePage.screenshot({ path: path.join(screenshotsDir, 'gameplay-failure.png'), timeout: 10000 }).catch(() => {});
+    }
   } catch (_) {}
   process.exit(1);
 });
