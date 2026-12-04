@@ -281,10 +281,11 @@ async function run() {
   if (!source) throw new Error('Planks stack was not granted');
   await slot(page, source.index, 'left');
   state = await waitItemState(page, 'minecraft:oak_planks', 9, s => s.carried.count === 9, 'pick up nine planks');
-  const dragTargets = [15, 16, 17];
+  const dragTargets = [15, 16];
   await dragAcrossSlots(page, 14, dragTargets, 'left');
+  const evenSplitSlots = [14, ...dragTargets];
   state = await waitItemState(page, 'minecraft:oak_planks', 9,
-    s => dragTargets.every(i => s.slots.find(x => x.index === i).count === 3) && s.carried.count === 0,
+    s => evenSplitSlots.every(i => s.slots.find(x => x.index === i).count === 3) && s.carried.count === 0,
     'left drag distributes evenly across three slots');
   assert(true, 'left-button drag splits a 9-stack evenly into three stacks of 3');
   assert(itemTotal(state, 'minecraft:oak_planks') === 9, 'even drag-split conserves all planks');
@@ -297,10 +298,11 @@ async function run() {
   if (!source) throw new Error('Sandstone stack was not granted');
   await slot(page, source.index, 'left');
   state = await waitItemState(page, 'minecraft:sandstone', 5, s => s.carried.count === 5, 'pick up five sandstone');
-  const oneEachTargets = [20, 21, 22];
+  const oneEachTargets = [20, 21];
   await dragAcrossSlots(page, 19, oneEachTargets, 'right');
+  const oneEachSlots = [19, ...oneEachTargets];
   state = await waitItemState(page, 'minecraft:sandstone', 5,
-    s => oneEachTargets.every(i => s.slots.find(x => x.index === i).count === 1) && s.carried.count === 2,
+    s => oneEachSlots.every(i => s.slots.find(x => x.index === i).count === 1) && s.carried.count === 2,
     'right drag inserts one into each slot');
   assert(true, 'right-button drag places one item in each of three selected slots');
   assert(itemTotal(state, 'minecraft:sandstone') === 5, 'one-each drag-split conserves all sandstone');
@@ -393,7 +395,33 @@ async function run() {
   assert(true, 'double-click pickup-all gathers matching stacks into the carried stack');
   assert(itemTotal(state, 'minecraft:torch') === 64, 'double-click pickup-all conserves the complete stack');
 
-  // F. Two-by-two player crafting: four planks -> one crafting table; take output by click.
+  // F. Number-key swaps exchange a hotbar slot with the hovered inventory slot.
+  await closeMenu(page);
+  await command(page, '/clear @s');
+  await command(page, '/give @s minecraft:stone 1');
+  await command(page, '/give @s minecraft:dirt 1');
+  state = await ensureInventory(page);
+  const stoneSource = findSlot(state, 'minecraft:stone', 9, 35);
+  const dirtSource = findSlot(state, 'minecraft:dirt', 9, 35);
+  if (!stoneSource || !dirtSource) throw new Error('Stone and dirt must be in main inventory for hotbar swap test');
+  const stoneSourceIndex = stoneSource.index;
+  const dirtSourceIndex = dirtSource.index;
+  await moveToSlot(page, stoneSourceIndex);
+  await page.keyboard.press('1');
+  state = await waitForProbe(page, s => s.slots.find(x => x.index === 36).id === 'minecraft:stone',
+    'number-key moves stone into hotbar slot one');
+  assert(true, 'number-key 1 moves the hovered item into hotbar slot one');
+  await moveToSlot(page, dirtSourceIndex);
+  await page.keyboard.press('1');
+  state = await waitForProbe(page, s => s.slots.find(x => x.index === 36).id === 'minecraft:dirt' &&
+    s.slots.find(x => x.index === dirtSourceIndex).id === 'minecraft:stone',
+    'number-key swaps hotbar and hovered inventory slots');
+  assert(true, 'number-key 1 swaps the prior hotbar item back into the hovered inventory slot');
+  assert(itemTotal(state, 'minecraft:stone') === 1 && itemTotal(state, 'minecraft:dirt') === 1,
+    'number-key hotbar swaps conserve both items');
+
+  // G. Two-by-two player crafting: four planks -> one crafting table; take output by click.
+
   await closeMenu(page);
   await command(page, '/clear @s');
   await command(page, '/give @s minecraft:oak_planks 4');
@@ -422,7 +450,7 @@ async function run() {
     'move crafting table into hotbar');
   assert(true, 'crafted block can be moved into a hotbar slot');
 
-  // F. Place the crafted block into real generated terrain and require a server-side placement receipt.
+  // H. Place the crafted block into real generated terrain and require a server-side placement receipt.
   await closeMenu(page);
   await command(page, '/setblock ~ ~ ~3 minecraft:stone');
   await command(page, '/tp @s ~ ~ ~ 0 20');
@@ -440,7 +468,7 @@ async function run() {
   assert(placeEvent.remainingItemCount === 0, 'placing the single crafted table decrements the stack from 1 to 0', placeEvent);
   assert(placeEvent.blockId === 'minecraft:crafting_table', 'integrated server confirms a crafting table was placed', placeEvent);
 
-  // G. Use a placed crafting table; craft a chest in the real 3x3 menu and shift-click its result.
+  // I. Use a placed crafting table; craft a chest in the real 3x3 menu and shift-click its result.
   await command(page, '/give @s minecraft:oak_planks 8');
   await page.mouse.click(metrics.left + metrics.width / 2, metrics.top + metrics.height / 2, { button: 'right' });
   state = await waitForProbe(page, s => s.menu === 'CraftingMenu', 'placed crafting table opens 3x3 crafting menu', 12000);
@@ -468,7 +496,7 @@ async function run() {
   assert(true, 'Shift-click collects the crafting output into inventory and consumes all eight ingredients');
   assert(itemTotal(state, 'minecraft:oak_planks') === 0, '3x3 chest recipe consumes all eight planks');
 
-  // H. Furnace recipe tests a second full 3x3 pattern and result path.
+  // J. Furnace recipe tests a second full 3x3 pattern and result path.
   await closeMenu(page);
   await command(page, '/clear @s');
   await command(page, '/give @s minecraft:cobblestone 8');
@@ -491,7 +519,7 @@ async function run() {
     'collect furnace result and consume cobblestone');
   assert(true, 'crafting result click collects the furnace and consumes all eight cobblestone');
 
-  // I. Place exactly one block from an eight-block stack; server receipt must show seven remain.
+  // K. Place exactly one block from an eight-block stack; server receipt must show seven remain.
   await closeMenu(page);
   await command(page, '/clear @s');
   await command(page, '/give @s minecraft:oak_planks 8');
