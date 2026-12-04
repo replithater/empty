@@ -38,6 +38,57 @@ jobs:
           cd "$PROJECT"
           bash tools/v37-gpu-upload-budget-tests/run-tests.sh
 
+      - name: Trace staging-ring backpressure and worker-result handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          project = Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project")
+          root = project / "game/src/main/java"
+          patterns = re.compile(
+              r"addSectionBuffersToUberBuffer|uploadTerrainBuffersToGpu\\(true\\)|"
+              r"tryAppend\\(|reportGpuUploadStats|playerPriority|workerResult|resultQueue|"
+              r"workerResults|staging-buffer-full|forcedGpuUploadDrains",
+              re.I,
+          )
+          print("========== STAGING BACKPRESSURE CALL SITES ==========")
+          for p in sorted(root.rglob("*.java")):
+              try:
+                  lines = p.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              hits = [i for i,line in enumerate(lines) if patterns.search(line)]
+              if not hits:
+                  continue
+              print(f"\\n--- {p.relative_to(project)} ---")
+              emitted = set()
+              for i in hits:
+                  lo,hi=max(0,i-7),min(len(lines),i+12)
+                  if any(n in emitted for n in range(lo,hi)):
+                      continue
+                  print(f"@@ lines {lo+1}-{hi}")
+                  for n in range(lo,hi):
+                      print(f"{n+1:5}: {lines[n]}")
+                      emitted.add(n)
+          print("\\n========== WORKER RUNTIME AND POOL FILES ==========")
+          candidates = [
+              project/"game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerRuntime.java",
+              project/"platform-teavm/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerPool.java",
+          ]
+          for p in candidates:
+              if p.exists():
+                  print(f"\\n--- {p.relative_to(project)} ({p.stat().st_size} bytes) ---")
+                  lines=p.read_text(errors="replace").splitlines()
+                  for i,line in enumerate(lines):
+                      if re.search(r"reportGpuUploadStats|gpuUpload|workerResult|resultQueue|playerPriority|pending|install",line,re.I):
+                          lo,hi=max(0,i-3),min(len(lines),i+6)
+                          print(f"@@ {lo+1}-{hi}")
+                          for n in range(lo,hi):
+                              print(f"{n+1:5}: {lines[n]}")
+          PY
+
       - name: Extract exact upload loop, staging-full path, and EEP references
         shell: bash
         run: |
