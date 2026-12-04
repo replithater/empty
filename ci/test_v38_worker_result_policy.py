@@ -15,4 +15,4 @@ with tempfile.TemporaryDirectory(prefix="worker-result-policy-") as temp_dir:
     subprocess.run(["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
                     str(SOURCE), str(TEST)], check=True)
     subprocess.run(["java", "-cp", temp_dir,
-                    "MeshResultInstallPolicyTest"], check=True)
+                    "WorkerResultInstallPolicyTest"], check=True)

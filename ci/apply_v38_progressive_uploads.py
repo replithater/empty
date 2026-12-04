@@ -815,7 +815,7 @@ dispatcher = replace_once(
 write(dispatcher_rel, dispatcher)
 
 # Compile/run an isolated deterministic test against the exact policy class written above.
-policy_test_rel = "tools/v37-gpu-upload-budget-tests/MeshResultInstallPolicyTest.java"
+policy_test_rel = "tools/v37-gpu-upload-budget-tests/WorkerResultInstallPolicyTest.java"
 policy_test = (engine_source_dir / "WorkerResultInstallPolicyTest.java").read_text()
 write(policy_test_rel, policy_test)
 
@@ -823,7 +823,7 @@ with tempfile.TemporaryDirectory(prefix="mesh-result-install-policy-") as temp_d
     policy_source = ROOT / policy_rel
     test_source = ROOT / policy_test_rel
     subprocess.run(["javac", "-d", temp_dir, str(policy_source), str(test_source)], check=True)
-    subprocess.run(["java", "-cp", temp_dir, "MeshResultInstallPolicyTest"], check=True)
+    subprocess.run(["java", "-cp", temp_dir, "WorkerResultInstallPolicyTest"], check=True)
 
 
 

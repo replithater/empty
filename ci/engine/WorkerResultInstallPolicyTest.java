@@ -1,7 +1,7 @@
 import java.util.ArrayDeque;
 import net.minecraft.client.renderer.chunk.WorkerResultInstallPolicy;
 
-public final class MeshResultInstallPolicyTest {
+public final class WorkerResultInstallPolicyTest {
    private static final class Result implements WorkerResultInstallPolicy.PriorityResult {
       final String label;
       final boolean priority;
