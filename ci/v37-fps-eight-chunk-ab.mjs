@@ -11,6 +11,7 @@ const WARMUP_MS = Number(process.env.V37_BENCH_WARMUP_MS || 60000);
 const STATIONARY_MS = Number(process.env.V37_BENCH_STATIONARY_MS || 45000);
 const MOVEMENT_MS = Number(process.env.V37_BENCH_MOVEMENT_MS || 60000);
 const REPEATS = Number(process.env.V37_BENCH_REPEATS || 3);
+const HEADLESS = !['0', 'false', 'no'].includes(String(process.env.V37_BENCH_HEADLESS || '1').toLowerCase());
 const OUT = process.env.V37_BENCH_OUT || 'gameplay-results/fps-eight-chunk-ab.json';
 const CSV_OUT = process.env.V37_BENCH_CSV_OUT || OUT.replace(/\.json$/i, '.csv');
 const BASE_URL = process.env.V37_URL || ('http://127.0.0.1:4173/' + path.basename(html));
@@ -361,16 +362,13 @@ async function runOne(browser, mode, repeat) {
 async function main() {
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.mkdirSync(path.dirname(CSV_OUT), { recursive: true });
+  const browserArgs = HEADLESS
+    ? ['--no-sandbox', '--enable-webgl', '--ignore-gpu-blocklist',
+      '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']
+    : (process.env.V37_BENCH_ARGS ? process.env.V37_BENCH_ARGS.split(/\\s+/).filter(Boolean) : []);
   const browser = await chromium.launch({
-    headless: true,
-    args: [
-      '--no-sandbox',
-      '--enable-webgl',
-      '--ignore-gpu-blocklist',
-      '--enable-unsafe-swiftshader',
-      '--use-gl=angle',
-      '--use-angle=swiftshader'
-    ]
+    headless: HEADLESS,
+    args: browserArgs
   });
   const browserVersion = browser.version();
   const modes = ['nomesh', 'meshworkers=1', 'meshworkers=2', 'adaptive'];
@@ -380,8 +378,12 @@ async function main() {
     title: 'V37 eight-chunk mesh-worker A/B',
     generatedAt: new Date().toISOString(),
     browserVersion,
-    configuration: { warmupMs: WARMUP_MS, stationaryMs: STATIONARY_MS, movementMs: MOVEMENT_MS, repeats: REPEATS },
-    disclaimer: 'CI headless Chromium uses SwiftShader/software rendering; results compare this runner only and are not a substitute for measurements on the target device GPU.',
+    configuration: { warmupMs: WARMUP_MS, stationaryMs: STATIONARY_MS, movementMs: MOVEMENT_MS,
+      repeats: REPEATS, headless: HEADLESS,
+      rendererMode: HEADLESS ? 'SwiftShader/software' : 'headed/browser-default-GPU' },
+    disclaimer: HEADLESS
+      ? 'Headless Chromium uses SwiftShader/software rendering; these results compare this runner only and are not target-GPU FPS claims.'
+      : 'Headed Chromium uses the browser default GPU path; record this device/browser/GPU environment with the output.',
     runs
     }, null, 2));
     fs.writeFileSync(CSV_OUT, toCsv(runs));
