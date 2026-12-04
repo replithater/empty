@@ -201,6 +201,8 @@ async function run() {
     window.__eaglerAutotestSettings = null;
     window.__eaglerBlockPlacementEvents = [];
     window.__eaglerLastBlockPlacement = null;
+    window.__eaglerBlockBreakEvents = [];
+    window.__eaglerLastBlockBreak = null;
   });
   await page.goto(url, { waitUntil: 'load', timeout: 180000 });
   await page.waitForFunction(
@@ -578,12 +580,67 @@ async function run() {
   assert(placeEvent.remainingItemCount === 7,
     'right-click places exactly one oak plank from a stack of eight (8 -> 7)', placeEvent);
 
+  // L. Survival mining: server confirms a stone break and the correct tool yields a cobblestone drop.
+  await closeMenu(page);
+  await command(page, '/clear @s');
+  await command(page, '/give @s minecraft:wooden_pickaxe 1');
+  state = await ensureInventory(page);
+  source = findSlot(state, 'minecraft:wooden_pickaxe', 9, 45);
+  if (!source) throw new Error('Wooden pickaxe was not granted for mining test');
+  if (source.index !== 36) {
+    const hotbarOne = state.slots.find(x => x.index === 36);
+    if (!hotbarOne || hotbarOne.count !== 0) throw new Error('Hotbar slot one must be empty for mining test');
+    await slot(page, source.index, 'left');
+    await slot(page, 36, 'left');
+    state = await waitForProbe(page, s => s.carried.count === 0 &&
+      s.slots.find(x => x.index === 36).id === 'minecraft:wooden_pickaxe',
+      'move wooden pickaxe into hotbar slot one');
+  }
+  await closeMenu(page);
+  await command(page, '/gamemode survival');
+  await command(page, '/setblock ~ ~ ~3 minecraft:stone');
+  await command(page, '/tp @s ~ ~ ~ 0 20');
+  await page.keyboard.press('1');
+  await sleep(400);
+  const beforeBlockBreak = await page.evaluate(() => (window.__eaglerBlockBreakEvents || []).length);
+  const miningCanvas = await canvasMetrics(page);
+  const miningPoint = {
+    x: miningCanvas.left + miningCanvas.width / 2,
+    y: miningCanvas.top + miningCanvas.height / 2
+  };
+  await page.mouse.move(miningPoint.x, miningPoint.y);
+  await page.mouse.down({ button: 'left' });
+  await sleep(5000);
+  await page.mouse.up({ button: 'left' });
+  await page.waitForFunction(
+    before => (window.__eaglerBlockBreakEvents || []).length > before &&
+      window.__eaglerLastBlockBreak?.blockId === 'minecraft:stone',
+    beforeBlockBreak, { timeout: 15000 }
+  );
+  const breakEvent = await page.evaluate(() => window.__eaglerLastBlockBreak);
+  assert(breakEvent.blockId === 'minecraft:stone',
+    'integrated server confirms the Survival stone block was broken', breakEvent);
+  assert(Number.isInteger(breakEvent.x) && Number.isInteger(breakEvent.y) && Number.isInteger(breakEvent.z),
+    'server break receipt contains exact block coordinates', breakEvent);
+
+  // Move into pickup range of the dropped item, then assert the drop entered player inventory.
+  await page.keyboard.down('w');
+  await sleep(700);
+  await page.keyboard.up('w');
+  await sleep(1800);
+  state = await ensureInventory(page);
+  const minedCobblestone = findSlot(state, 'minecraft:cobblestone', 9, 45);
+  assert(!!minedCobblestone && minedCobblestone.count >= 1,
+    'mining stone with a wooden pickaxe produces and collects a cobblestone drop',
+    minedCobblestone || state.slots.filter(x => x.index >= 9 && x.index <= 45));
+
   // Final diagnostics and invariants.
   const finalState = await page.evaluate(() => ({
     worldReady: window.__eaglerWorldReady === true,
     terrainReady: window.__eaglerTerrainReady === true,
     inventoryProbe: window.__eaglerInventoryState,
     blockPlacementEvents: window.__eaglerBlockPlacementEvents || [],
+    blockBreakEvents: window.__eaglerBlockBreakEvents || [],
     pageErrors: window.__gameplayPageErrors || []
   }));
   assert(finalState.worldReady && finalState.terrainReady, 'world remains loaded after inventory and crafting tests');
