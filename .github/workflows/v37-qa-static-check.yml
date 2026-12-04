@@ -2,17 +2,25 @@ name: V37 gameplay and FPS harness static checks
 
 on:
   pull_request:
+    branches: [main]
     paths:
       - "ci/**"
-      - ".github/workflows/v37-qa-static-check.yml"
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/scripts/**"
 
 permissions:
   contents: read
+
+concurrency:
+  group: v37-qa-static-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   static:
     name: Check QA harness syntax and coverage markers
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -21,6 +29,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Validate workflow YAML and resolver shell syntax
+        run: |
+          set -euo pipefail
+          mapfile -t workflows < <(find .github/workflows -maxdepth 1 -type f -name '*.yml' -print)
+          mapfile -t composite_actions < <(find .github/actions -type f -name 'action.yml' -print)
+          ruby -e 'require "yaml"; ARGV.each { |file| YAML.parse_file(file); puts "YAML OK: #{file}" }' "${workflows[@]}" "${composite_actions[@]}"
+          bash -n .github/scripts/resolve-successful-run.sh
 
       - name: Check JavaScript syntax
         run: |

@@ -1,11 +1,16 @@
 name: V37 artifact verification
 
 on:
-  push:
+  workflow_run:
+    workflows: ["V37 qualification"]
+    types: [completed]
     branches: [main]
-    paths:
-      - ".github/workflows/v37-artifact-verification.yml"
   workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Optional successful source run ID; leave blank to use the latest successful main run."
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -20,15 +25,24 @@ jobs:
     name: Verify completed V37 build candidate
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     env:
       GH_TOKEN: ${{ github.token }}
       SOURCE_ARCHIVE_SHA256: "73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
-      SOURCE_BUILD_RUN_ID: "47053690250"
-      SOURCE_BUILD_ARTIFACT: "v37-qualification-10-1"
 
     steps:
       - name: Check out verification workflow
         uses: actions/checkout@v4
+
+      - name: Resolve successful source run
+        shell: bash
+        env:
+          REQUESTED_RUN_ID: ${{ github.event.workflow_run.id || github.event.inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          SOURCE_BUILD_RUN_ID="$(bash .github/scripts/resolve-successful-run.sh v37-qualification.yml "$REQUESTED_RUN_ID")"
+          echo "Resolved source run: $SOURCE_BUILD_RUN_ID"
+          echo "SOURCE_BUILD_RUN_ID=$SOURCE_BUILD_RUN_ID" >> "$GITHUB_ENV"
 
       - name: Download completed V37 build artifact
         run: |
@@ -36,7 +50,6 @@ jobs:
           mkdir -p prior-build
           gh run download "$SOURCE_BUILD_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
-            --name "$SOURCE_BUILD_ARTIFACT" \
             --dir prior-build
           find prior-build -type f -printf '%s %p\n' | sort -n
 

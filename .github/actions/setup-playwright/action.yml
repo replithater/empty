@@ -1,0 +1,26 @@
+name: Setup cached Playwright Chromium
+description: Install pinned Playwright and restore Chromium from the GitHub Actions cache.
+inputs:
+  version:
+    description: Exact Playwright version to install
+    required: false
+    default: "1.65.2"
+runs:
+  using: composite
+  steps:
+    - name: Cache Playwright browser and npm package cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/ms-playwright
+          ~/.npm
+        key: playwright-${{ runner.os }}-${{ inputs.version }}-chromium-v1
+
+    - name: Install Playwright and Chromium
+      shell: bash
+      env:
+        PLAYWRIGHT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        npm install --no-save --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}"
+        npx --no-install playwright install --with-deps chromium
