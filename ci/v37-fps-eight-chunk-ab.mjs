@@ -225,11 +225,7 @@ async function getEnvironment(page) {
   });
 }
 
-async function runOne(browser, mode, repeat) {
-  const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
-    deviceScaleFactor: 1
-  });
+async function runOneInContext(context, mode, repeat) {
   const page = await context.newPage();
   const pageErrors = [];
   const gameLogs = [];
@@ -355,8 +351,19 @@ async function runOne(browser, mode, repeat) {
     mode, repeat, modeCheck, stationary: report.stationary, movement: report.movement,
     workers: final.workerPool, errors: pageErrors.length
   }));
-  await context.close();
   return report;
+}
+
+async function runOne(browser, mode, repeat) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1
+  });
+  try {
+    return await runOneInContext(context, mode, repeat);
+  } finally {
+    await context.close().catch(() => {});
+  }
 }
 
 async function main() {
