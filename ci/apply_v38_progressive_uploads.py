@@ -587,6 +587,23 @@ new_oversize_test = '''      GpuUploadBudget oversized = new GpuUploadBudget(102
 budget_test = replace_once(budget_test, old_oversize_test, new_oversize_test, "strict oversized budget test")
 write(budget_test_rel, budget_test)
 
+# The old full-mesh test now observes partial progress in the remaining frame budget.
+actual_test_rel = "tools/v37-gpu-upload-budget-tests/ActualUberGpuBufferTest.java"
+actual_test = read(actual_test_rel)
+actual_test = replace_once(
+    actual_test,
+    'check(arena.eaglerStagedAllocationCount()==2,"two staged entries retained for later frame");',
+    'check(arena.eaglerStagedAllocationCount()==3,"partially uploaded and deferred entries retained for later frame");',
+    "update staged-entry count for partial progress",
+)
+actual_test = replace_once(
+    actual_test,
+    'check(staging.liveHandles()==2,"deferred staging handles stay alive");',
+    'check(staging.liveHandles()==3,"partial and deferred staging handles stay alive");',
+    "update handle count for partial progress",
+)
+write(actual_test_rel, actual_test)
+
 # A focused test compiles the actual UberGpuBuffer against a fake staging backend.
 progressive_test_rel = "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java"
 progressive_test = r'''import com.mojang.blaze3d.vertex.*;
