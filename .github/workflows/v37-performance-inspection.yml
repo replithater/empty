@@ -366,6 +366,46 @@ jobs:
                 for n in range(lo,hi): print(f"{n+1:5}: {lines[n]}")
           PY
 
+      - name: Inspect server-side block breaking and item drop confirmation paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          project=Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project")
+          targets=[
+            "game/src/main/java/net/minecraft/server/level/ServerPlayerGameMode.java",
+            "game/src/main/java/net/minecraft/client/multiplayer/MultiPlayerGameMode.java",
+            "game/src/main/java/net/minecraft/world/level/block/Block.java",
+            "game/src/main/java/net/minecraft/world/level/block/state/BlockBehaviour.java",
+          ]
+          terms=[
+            "destroyBlock(", "destroyAndAck(", "handleBlockBreakAction(",
+            "removeBlock(", "onDestroyedByPlayer(", "playerDestroy(",
+            "playerWillDestroy(", "spawnAfterBreak(", "popResource(",
+            "getDestroyProgress(", "startDestroyBlock(", "continueDestroyBlock("
+          ]
+          for rel in targets:
+            p=project/rel
+            print(f"\\n========== {rel} ==========")
+            if not p.exists():
+              print("MISSING")
+              continue
+            lines=p.read_text(errors="replace").splitlines()
+            print(f"FILE_LINES={len(lines)}")
+            seen=set()
+            for i,line in enumerate(lines):
+              if not any(token in line for token in terms):
+                continue
+              lo,hi=max(0,i-7),min(len(lines),i+22)
+              if any(x in seen for x in range(lo,hi)):
+                continue
+              print(f"@@ lines {lo+1}-{hi}")
+              for n in range(lo,hi):
+                print(f"{n+1:5}: {lines[n]}")
+              seen.update(range(lo,hi))
+          PY
+
       - name: Extract exact upload loop, staging-full path, and EEP references
         shell: bash
         run: |
