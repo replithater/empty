@@ -244,28 +244,47 @@ async function main() {
       '--use-angle=swiftshader'
     ]
   });
+  const browserVersion = browser.version();
   const modes = ['nomesh', 'meshworkers=1', 'meshworkers=2', 'adaptive'];
   const runs = [];
+  const save = () => fs.writeFileSync(OUT, JSON.stringify({
+    title: 'V37 eight-chunk mesh-worker A/B',
+    generatedAt: new Date().toISOString(),
+    browserVersion,
+    configuration: { warmupMs: WARMUP_MS, stationaryMs: STATIONARY_MS, movementMs: MOVEMENT_MS, repeats: REPEATS },
+    disclaimer: 'CI headless Chromium uses SwiftShader/software rendering; results compare this runner only and are not a substitute for measurements on the target device GPU.',
+    runs
+  }, null, 2));
+
+  // Write after each mode so a later launch/terrain timeout cannot erase completed measurements.
+  save();
   for (let repeat = 0; repeat < REPEATS; repeat++) {
     // Rotate order between repeats to reduce warm-cache and run-order bias.
     const order = modes.map((_, i) => modes[(i + repeat) % modes.length]);
     for (const mode of order) {
-      runs.push(await runOne(browser, mode, repeat + 1));
+      try {
+        runs.push(await runOne(browser, mode, repeat + 1));
+      } catch (error) {
+        const failed = {
+          mode,
+          repeat: repeat + 1,
+          failed: true,
+          error: String(error.stack || error),
+          endedAt: new Date().toISOString()
+        };
+        runs.push(failed);
+        console.error('[fps] RUN FAILED', JSON.stringify(failed));
+      }
+      save();
     }
   }
   await browser.close();
-  const report = {
-    title: 'V37 eight-chunk mesh-worker A/B',
-    generatedAt: new Date().toISOString(),
-    browserVersion: browser.version(),
-    configuration: { warmupMs: WARMUP_MS, stationaryMs: STATIONARY_MS, movementMs: MOVEMENT_MS, repeats: REPEATS },
-    disclaimer: 'CI headless Chromium uses SwiftShader/software rendering; results compare this runner only and are not a substitute for measurements on the target device GPU.',
-    runs
-  };
-  fs.writeFileSync(OUT, JSON.stringify(report, null, 2));
-  console.log('[fps] COMPLETE', OUT, 'runs=' + runs.length);
+  const failures = runs.filter(run => run.failed ||
+    (run.modeCheck && run.modeCheck.confirmed === false));
+  console.log('[fps] COMPLETE', OUT, 'runs=' + runs.length,
+    'failed-or-unconfirmed=' + failures.length);
+  if (failures.length) process.exitCode = 1;
 }
-
 main().catch(error => {
   console.error('[fps] FAIL', error.stack || error);
   process.exit(1);
