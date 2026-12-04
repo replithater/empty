@@ -62,8 +62,7 @@ jobs:
           set -euo pipefail
           python3 -m py_compile ci/apply_v38_progressive_uploads.py
           python3 ci/apply_v38_progressive_uploads.py 2>&1 | tee engine-results/v38-overlay.log
-          grep -Fq "perArenaRoundRobin=true" engine-results/v38-overlay.log
-          grep -Fq "V38-C upload round-robin source guards PASS" engine-results/v38-overlay.log
+          grep -Fq "per-arena upload round-robin applied" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
@@ -80,6 +79,8 @@ jobs:
           cd "$PROJECT"
           bash tools/v37-gpu-upload-budget-tests/run-tests.sh 2>&1 | tee "$GITHUB_WORKSPACE/engine-results/gpu-upload-tests.log"
           python3 tools/v37-gpu-upload-budget-tests/source-guards.py 2>&1 | tee "$GITHUB_WORKSPACE/engine-results/upload-source-guards.log"
+          grep -Fq "perArenaRoundRobin=true" "$GITHUB_WORKSPACE/engine-results/gpu-upload-tests.log"
+          grep -Fq "V38-C upload round-robin source guards PASS" "$GITHUB_WORKSPACE/engine-results/upload-source-guards.log"
 
       - name: Upload engine regression evidence
         if: always()
