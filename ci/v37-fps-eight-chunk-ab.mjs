@@ -84,6 +84,92 @@ async function startFrameProbe(page) {
   });
 }
 
+async function startWorkerTelemetry(page) {
+  await page.evaluate(() => {
+    window.__v37WorkerSamples = [];
+    window.__v37WorkerProbeTimer = setInterval(() => {
+      const pool = window.__meshWorkerPool;
+      const sample = { atMs: performance.now() };
+      if (pool) {
+        for (const [key, value] of Object.entries(pool)) {
+          if (value === null || ['number', 'boolean', 'string'].includes(typeof value)) {
+            sample[key] = value;
+          }
+        }
+      }
+      if (performance.memory) {
+        sample.usedHeapBytes = performance.memory.usedJSHeapSize || 0;
+        sample.heapLimitBytes = performance.memory.jsHeapSizeLimit || 0;
+      }
+      window.__v37WorkerSamples.push(sample);
+      if (window.__v37WorkerSamples.length > 1200) window.__v37WorkerSamples.shift();
+    }, 1000);
+  });
+}
+
+async function stopAndReadWorkerTelemetry(page) {
+  return page.evaluate(() => {
+    if (window.__v37WorkerProbeTimer) clearInterval(window.__v37WorkerProbeTimer);
+    window.__v37WorkerProbeTimer = null;
+    return window.__v37WorkerSamples ? window.__v37WorkerSamples.slice() : [];
+  });
+}
+
+function percentileValue(values, q) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))];
+}
+
+function summarizeWorkerTelemetry(samples) {
+  const values = key => samples.map(x => Number(x[key])).filter(Number.isFinite);
+  const max = key => {
+    const a = values(key);
+    return a.length ? Math.max(...a) : null;
+  };
+  const mean = key => {
+    const a = values(key);
+    return a.length ? a.reduce((sum, x) => sum + x, 0) / a.length : null;
+  };
+  const forced = values('forcedGpuUploadDrains');
+  return {
+    samples: samples.length,
+    peakPendingGpuUploadBytes: max('pendingGpuUploadBytes'),
+    meanGpuUploadCpuMs: mean('gpuUploadCpuMs'),
+    p95GpuUploadCpuMs: percentileValue(values('gpuUploadCpuMs'), 0.95),
+    peakGpuUploadBytesPerSample: max('gpuUploadBytes'),
+    meanGpuUploadBytesPerSample: mean('gpuUploadBytes'),
+    forcedGpuUploadDrainDelta: forced.length > 1 ? Math.max(0, forced[forced.length - 1] - forced[0]) : (forced[0] ?? null),
+    peakQueuedSections: max('queuedSections'),
+    peakQueuedResults: max('queuedResults'),
+    peakDispatcherInFlight: max('dispatcherInFlight'),
+    peakUsedHeapBytes: max('usedHeapBytes'),
+    peakHeapLimitBytes: max('heapLimitBytes'),
+    lastFrameP95Ms: values('frameP95Ms').at(-1) ?? null,
+    lastFrameP99Ms: values('frameP99Ms').at(-1) ?? null
+  };
+}
+
+function toCsv(rows) {
+  const columns = [
+    'mode','repeat','seed','renderDistance','simulationDistance','userAgent','hardwareConcurrency',
+    'deviceMemoryGb','webglRenderer','timeToWorldTerrainReadyMs',
+    'stationaryMedianFps','stationaryOnePercentLowFps','stationaryP95FrameMs','stationaryP99FrameMs',
+    'stationaryFramesOver33ms','stationaryFramesOver50ms',
+    'movementMedianFps','movementOnePercentLowFps','movementP95FrameMs','movementP99FrameMs',
+    'movementFramesOver33ms','movementFramesOver50ms',
+    'peakPendingGpuUploadBytes','meanGpuUploadCpuMs','p95GpuUploadCpuMs',
+    'peakGpuUploadBytesPerSample','forcedGpuUploadDrainDelta','peakUsedHeapBytes',
+    'workerModeConfirmed','pageErrors'
+  ];
+  const csvValue = value => {
+    const text = value === null || value === undefined ? '' : String(value);
+    return /[",\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  };
+  const get = (r, key) => key.split('.').reduce((v, k) => v == null ? undefined : v[k], r);
+  return [columns.join(','), ...rows.filter(r => !r.failed).map(r => columns.map(k => csvValue(get(r, k))).join(','))].join('\n') + '\n';
+}
+
 async function getFrameSamples(page) {
   return page.evaluate(() => window.__v37FrameSamples ? window.__v37FrameSamples.slice() : []);
 }
