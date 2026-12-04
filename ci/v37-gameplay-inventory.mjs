@@ -337,7 +337,7 @@ async function run() {
     'shift-click moves stack back across inventory regions');
   assert(true, 'Shift-click quick-moves the same stack back to its original inventory region');
 
-  // E. Double-click pickup-all merges every matching stack into the cursor.
+  // E. Double-click first merges one stack, then PICKUP_ALL gathers remaining matching stacks.
   await closeMenu(page);
   await command(page, '/clear @s');
   await command(page, '/give @s minecraft:torch 64');
@@ -348,7 +348,7 @@ async function run() {
   const secondTorchSlot = findEmptySlot(state, 9, 35, [firstTorchSlot]);
   if (!secondTorchSlot) throw new Error('No empty slot for the second torch stack');
 
-  // Split the 64-stack into two 32-stacks using the same right-click semantics under test.
+  // Make a 32-stack and divide the other 32 across three slots (10/11 each).
   await slot(page, firstTorchSlot, 'right');
   state = await waitItemState(page, 'minecraft:torch', 64,
     s => s.carried.count === 32 && s.slots.find(x => x.index === firstTorchSlot).count === 32,
@@ -357,43 +357,38 @@ async function run() {
   state = await waitItemState(page, 'minecraft:torch', 64,
     s => s.carried.count === 0 && s.slots.find(x => x.index === secondTorchSlot.index).count === 32,
     'place first half into a separate slot');
-  await slot(page, secondTorchSlot.index, 'right');
-  state = await waitItemState(page, 'minecraft:torch', 64,
-    s => s.carried.count === 16 && s.slots.find(x => x.index === secondTorchSlot.index).count === 16,
-    'split second stack for pickup-all fixture');
-  await slot(page, firstTorchSlot, 'left');
-  state = await waitItemState(page, 'minecraft:torch', 64,
-    s => s.carried.count === 0 && s.slots.find(x => x.index === firstTorchSlot).count === 48,
-    'merge the split remainder into first stack');
-  assert(itemTotal(state, 'minecraft:torch') === 64, 'pickup-all fixture conserves every torch');
-
-  // Make two matching occupied slots (32 + 32), then pick up one and double-click the other.
-  await slot(page, firstTorchSlot, 'right');
-  state = await waitItemState(page, 'minecraft:torch', 64,
-    s => s.carried.count === 24 && s.slots.find(x => x.index === firstTorchSlot).count === 24,
-    'prepare second half for pickup-all fixture');
   await slot(page, secondTorchSlot.index, 'left');
   state = await waitItemState(page, 'minecraft:torch', 64,
-    s => s.carried.count === 0,
-    'merge fixture remainder');
-  const torchStackA = state.slots.find(x => x.index === firstTorchSlot);
-  const torchStackB = state.slots.find(x => x.index === secondTorchSlot.index);
-  if (!torchStackA || !torchStackB || torchStackA.count + torchStackB.count !== 64 ||
-      torchStackA.count === 0 || torchStackB.count === 0) {
-    throw new Error('Could not form two matching torch stacks for pickup-all: ' + JSON.stringify([torchStackA, torchStackB]));
-  }
-  await slot(page, torchStackA.index, 'left');
-  state = await waitForProbe(page, s => s.carried.id === 'minecraft:torch' && s.carried.count > 0,
-    'pick up torch stack before pickup-all');
-  const allPoint = await guiPoint(page, state, torchStackB.x, torchStackB.y);
+    s => s.carried.count === 32 && s.slots.find(x => x.index === secondTorchSlot.index).count === 0,
+    'pick up second half to split across three slots');
+  const splitSlotB = findEmptySlot(state, 9, 35, [firstTorchSlot, secondTorchSlot.index]);
+  if (!splitSlotB) throw new Error('No second empty slot for pickup-all fixture');
+  const splitSlotC = findEmptySlot(state, 9, 35, [firstTorchSlot, secondTorchSlot.index, splitSlotB.index]);
+  if (!splitSlotC) throw new Error('No third empty slot for pickup-all fixture');
+  const splitSlots = [secondTorchSlot.index, splitSlotB.index, splitSlotC.index];
+  await dragAcrossSlots(page, splitSlots[0], splitSlots.slice(1), 'left');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => splitSlots.every(i => s.slots.find(x => x.index === i).count > 0) && s.carried.count === 0,
+    'split 32 torches across three matching slots');
+  assert(true, 'left drag creates three matching stacks for double-click pickup-all');
+  assert(itemTotal(state, 'minecraft:torch') === 64, 'pickup-all fixture conserves every torch');
+
+  // Pick up the isolated 32-stack. First click on splitSlots[0] merges that stack;
+  // the second click must then gather the two remaining matching stacks.
+  await slot(page, firstTorchSlot, 'left');
+  state = await waitForProbe(page, s => s.carried.id === 'minecraft:torch' && s.carried.count === 32,
+    'pick up isolated 32 torch stack before pickup-all');
+  const allPoint = await guiPoint(page, state,
+    state.slots.find(x => x.index === splitSlots[0]).x,
+    state.slots.find(x => x.index === splitSlots[0]).y);
   await page.mouse.dblclick(allPoint.x, allPoint.y, { button: 'left', delay: 60 });
   state = await waitItemState(page, 'minecraft:torch', 64,
     s => s.carried.count === 64 &&
-      s.slots.find(x => x.index === torchStackA.index).count === 0 &&
-      s.slots.find(x => x.index === torchStackB.index).count === 0,
-    'double-click pickup-all gathers all matching stacks');
-  assert(true, 'double-click pickup-all gathers matching stacks into the carried stack');
-  assert(itemTotal(state, 'minecraft:torch') === 64, 'double-click pickup-all conserves the complete stack');
+      s.slots.find(x => x.index === firstTorchSlot).count === 0 &&
+      splitSlots.every(i => s.slots.find(x => x.index === i).count === 0),
+    'double-click pickup-all gathers all remaining matching stacks');
+  assert(true, 'double-click PICKUP_ALL gathers the other two stacks after the first stack merges');
+  assert(itemTotal(state, 'minecraft:torch') === 64, 'double-click pickup-all conserves all 64 torches');
 
   // F. Number-key swaps exchange a hotbar slot with the hovered inventory slot.
   await closeMenu(page);
