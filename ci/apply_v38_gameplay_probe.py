@@ -45,6 +45,15 @@ common = replace_once(
 \tpublic static void reportInventoryProbe(final String json) {
 \t}
 
+\t/** Reports the deterministic QA world seed and client render/simulation distances. */
+\tpublic static void reportAutotestSettings(final String seed, final int renderDistance,
+\t\t\tfinal int simulationDistance) {
+\t}
+
+\t/** Test-only confirmation emitted after the integrated server successfully breaks a block. */
+\tpublic static void reportAutotestBlockBreak(final String blockId, final int x, final int y, final int z) {
+\t}
+
 \t/** Test-only confirmation emitted by the integrated server after a block is placed. */
 \tpublic static void reportAutotestBlockPlacement(final String blockId, final int x, final int y,
 \t\t\tfinal int z, final int remainingItemCount) {
@@ -74,6 +83,12 @@ web = replace_once(
 \t@JSBody(params = { "json" }, script = "try { if (globalThis.__eaglerInventoryProbe === true) { globalThis.__eaglerInventoryState = JSON.parse(json); } } catch(e) {}")
 \tpublic static native void reportInventoryProbe(String json);
 
+\t@JSBody(params = { "seed", "renderDistance", "simulationDistance" }, script = "try { if (globalThis.__eaglerInventoryProbe === true) { globalThis.__eaglerAutotestSettings = { seed: seed, renderDistance: renderDistance, simulationDistance: simulationDistance }; } } catch(e) {}")
+\tpublic static native void reportAutotestSettings(String seed, int renderDistance, int simulationDistance);
+
+\t@JSBody(params = { "blockId", "x", "y", "z" }, script = "try { if (globalThis.__eaglerInventoryProbe === true) { var event = { blockId: blockId, x: x, y: y, z: z, at: Date.now() }; globalThis.__eaglerLastBlockBreak = event; if (!Array.isArray(globalThis.__eaglerBlockBreakEvents)) globalThis.__eaglerBlockBreakEvents = []; globalThis.__eaglerBlockBreakEvents.push(event); if (globalThis.__eaglerBlockBreakEvents.length > 100) globalThis.__eaglerBlockBreakEvents.shift(); } } catch(e) {}")
+\tpublic static native void reportAutotestBlockBreak(String blockId, int x, int y, int z);
+
 \t@JSBody(params = { "blockId", "x", "y", "z", "remainingItemCount" }, script = "try { if (globalThis.__eaglerInventoryProbe === true) { var event = { blockId: blockId, x: x, y: y, z: z, remainingItemCount: remainingItemCount, at: Date.now() }; globalThis.__eaglerLastBlockPlacement = event; if (!Array.isArray(globalThis.__eaglerBlockPlacementEvents)) globalThis.__eaglerBlockPlacementEvents = []; globalThis.__eaglerBlockPlacementEvents.push(event); if (globalThis.__eaglerBlockPlacementEvents.length > 100) globalThis.__eaglerBlockPlacementEvents.shift(); } } catch(e) {}")
 \tpublic static native void reportAutotestBlockPlacement(String blockId, int x, int y, int z, int remainingItemCount);''',
     "TeaVM inventory and block-placement bridge methods",
@@ -94,8 +109,14 @@ create = replace_once(
     '''      if (!autoTestCreated && net.lax1dude.eaglercraft.v1_8.internal.PlatformBootSignal.autoTestSp()) {
          autoTestCreated = true;
          if (net.lax1dude.eaglercraft.v1_8.internal.PlatformBootSignal.autoTestInventory()) {
-            // Preserve the normal SURVIVAL world, but enable commands for deterministic item setup.
+            // Fixed-seed normal terrain, still SURVIVAL, with commands only for deterministic QA inventory.
             this.uiState.setAllowCommands(true);
+            this.uiState.setSeed("20261204");
+            this.minecraft.options.renderDistance().set(8);
+            net.lax1dude.eaglercraft.v1_8.internal.PlatformBootSignal.reportAutotestSettings(
+               this.uiState.getSeed(), this.minecraft.options.renderDistance().get(),
+               this.minecraft.options.simulationDistance().get()
+            );
          }
          this.onCreate();
       }''',
@@ -227,6 +248,24 @@ block = replace_once(
 write(block_rel, block)
 
 
+server = read("game/src/main/java/net/minecraft/server/level/ServerPlayerGameMode.java")
+server = replace_once(
+    server,
+    '''      if (changed && canDestroy) {
+         block.playerDestroy(this.level, this.player, pos, adjustedState, blockEntity, destroyedWith);
+      }''',
+    '''      if (changed && canDestroy) {
+         block.playerDestroy(this.level, this.player, pos, adjustedState, blockEntity, destroyedWith);
+         net.lax1dude.eaglercraft.v1_8.internal.PlatformBootSignal.reportAutotestBlockBreak(
+            net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(adjustedState.getBlock()).toString(),
+            pos.getX(), pos.getY(), pos.getZ()
+         );
+      }''',
+    "authoritative Survival block-break receipt",
+)
+write("game/src/main/java/net/minecraft/server/level/ServerPlayerGameMode.java", server)
+
+
 # Source guards make the instrumentation explicitly test-only and keep it wired to the real
 # inventory, crafting, and block-use classes.
 guards_rel = "tools/v37-gpu-upload-budget-tests/source-guards.py"
@@ -239,6 +278,7 @@ web_platform = (root / "platform-teavm/src/main/java/net/lax1dude/eaglercraft/v1
 inventory_screen = (root / "game/src/main/java/net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.java").read_text()
 create_world = (root / "game/src/main/java/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.java").read_text()
 block_item = (root / "game/src/main/java/net/minecraft/world/item/BlockItem.java").read_text()
+server_game_mode = (root / "game/src/main/java/net/minecraft/server/level/ServerPlayerGameMode.java").read_text()
 assert "autoTestInventory()" in common_platform and "return false;" in common_platform
 assert "globalThis.__eaglerAutoTest === 'sp-inventory'" in web_platform
 assert "globalThis.__eaglerInventoryProbe === true" in web_platform
@@ -246,9 +286,18 @@ assert "publishAutotestInventoryProbe()" in inventory_screen
 assert "BuiltInRegistries.ITEM.getKey" in inventory_screen
 assert "this.menu.getCarried()" in inventory_screen
 assert "this.uiState.setAllowCommands(true)" in create_world
+assert 'this.uiState.setSeed("20261204")' in create_world
+assert "this.minecraft.options.renderDistance().set(8)" in create_world
+assert "reportAutotestSettings" in create_world
 assert "reportAutotestBlockPlacement" in block_item
-print("V38 gameplay inventory/block probe source guards PASS")
+assert "reportAutotestBlockBreak" in server_game_mode
+assert "block.playerDestroy(this.level, this.player, pos, adjustedState, blockEntity, destroyedWith);" in server_game_mode
+web_break = web_platform.index("reportAutotestBlockBreak(String blockId")
+web_placement = web_platform.index("reportAutotestBlockPlacement(String blockId")
+assert web_platform.rfind("@JSBody", 0, web_break) > web_platform.rfind("reportAutotestSettings(String", 0, web_break)
+assert web_platform.rfind("@JSBody", 0, web_placement) > web_break
+print("V38 gameplay inventory/mining/block probe source guards PASS")
 '''
 write(guards_rel, guards)
 
-print("V38 gameplay inventory and block-placement probes applied.")
+print("V38 gameplay inventory, server-confirmed mining, and block-placement probes applied.")

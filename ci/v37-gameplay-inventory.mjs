@@ -1,12 +1,11 @@
-'use strict';
-
-const fs = require('node:fs');
-const path = require('node:path');
-const { chromium } = require('playwright');
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const results = [];
 const screenshotsDir = 'gameplay-results';
+let activePage = null;
 
 function assert(condition, message, data = undefined) {
   const row = { name: message, pass: !!condition };
@@ -92,18 +91,31 @@ async function dragAcrossSlots(page, startIndex, targetIndices, button = 'left')
   await sleep(600);
 }
 
+async function focusGame(page) {
+  const metrics = await canvasMetrics(page);
+  await page.mouse.click(metrics.left + metrics.width / 2, metrics.top + metrics.height / 2);
+  await sleep(180);
+  return await page.evaluate(() => ({
+    activeElement: document.activeElement?.tagName || null,
+    pointerLocked: !!document.pointerLockElement,
+    canvasFocused: document.activeElement?.tagName === 'CANVAS'
+  }));
+}
+
 async function command(page, value) {
+  await focusGame(page);
   await page.keyboard.press('t');
   await page.keyboard.type(value, { delay: 1 });
   await page.keyboard.press('Enter');
-  await sleep(900);
+  await sleep(700);
 }
 
 async function ensureInventory(page) {
   let state = await readState(page);
   if (state && state.menu === 'InventoryMenu') return state;
+  await focusGame(page);
   await page.keyboard.press('e');
-  return await waitForProbe(page, s => s.menu === 'InventoryMenu', 'player inventory screen');
+  return await waitForProbe(page, s => s.menu === 'InventoryMenu', 'player inventory screen', 12000);
 }
 
 async function closeMenu(page) {
@@ -176,6 +188,7 @@ async function run() {
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 1
   });
+  activePage = page;
 
   const pageErrors = [];
   const consoleErrors = [];
@@ -194,11 +207,20 @@ async function run() {
   console.log('[gameplay] Chromium', browser.version());
   console.log('[gameplay] Loading normal generated Survival world with inventory probe enabled');
   await page.addInitScript(() => {
+    window.__qaKeyEvents = [];
+    document.addEventListener('keydown', event => {
+      window.__qaKeyEvents.push({ key: event.key, code: event.code, at: performance.now() });
+      if (window.__qaKeyEvents.length > 100) window.__qaKeyEvents.shift();
+    }, true);
     window.__eaglerAutoTest = 'sp-inventory';
     window.__eaglerInventoryProbe = true;
+    window.__eaglerPerfProbe = true;
     window.__eaglerInventoryState = null;
+    window.__eaglerAutotestSettings = null;
     window.__eaglerBlockPlacementEvents = [];
     window.__eaglerLastBlockPlacement = null;
+    window.__eaglerBlockBreakEvents = [];
+    window.__eaglerLastBlockBreak = null;
   });
   await page.goto(url, { waitUntil: 'load', timeout: 180000 });
   await page.waitForFunction(
@@ -208,11 +230,21 @@ async function run() {
   await sleep(3000);
   assert(true, 'normal generated world joined and terrain became ready');
 
-  const survivalProbe = await page.evaluate(() => ({
+  const initialFocus = await focusGame(page);
+  const survivalProbe = await page.evaluate((focus) => ({
     worldReady: window.__eaglerWorldReady === true,
     terrainReady: window.__eaglerTerrainReady === true,
-    gameReady: window.__eaglerGameReady === true
-  }));
+    gameReady: window.__eaglerGameReady === true,
+    settings: window.__eaglerAutotestSettings,
+    initialFocus: focus,
+    pointerLocked: !!document.pointerLockElement,
+    activeElement: document.activeElement?.tagName || null,
+    keyEvents: window.__qaKeyEvents
+  }), initialFocus);
+  assert(survivalProbe.settings && survivalProbe.settings.renderDistance === 8,
+    'QA world is explicitly set to eight render-distance chunks', survivalProbe.settings);
+  assert(survivalProbe.settings.seed === '20261204',
+    'QA world uses the fixed benchmark seed', survivalProbe.settings);
   fs.writeFileSync(path.join(screenshotsDir, 'initial-world.json'), JSON.stringify(survivalProbe, null, 2));
 
   // A. Right-click takes ceil(n/2); right-click into an empty slot inserts one.
@@ -274,10 +306,11 @@ async function run() {
   if (!source) throw new Error('Planks stack was not granted');
   await slot(page, source.index, 'left');
   state = await waitItemState(page, 'minecraft:oak_planks', 9, s => s.carried.count === 9, 'pick up nine planks');
-  const dragTargets = [15, 16, 17];
+  const dragTargets = [15, 16];
   await dragAcrossSlots(page, 14, dragTargets, 'left');
+  const evenSplitSlots = [14, ...dragTargets];
   state = await waitItemState(page, 'minecraft:oak_planks', 9,
-    s => dragTargets.every(i => s.slots.find(x => x.index === i).count === 3) && s.carried.count === 0,
+    s => evenSplitSlots.every(i => s.slots.find(x => x.index === i).count === 3) && s.carried.count === 0,
     'left drag distributes evenly across three slots');
   assert(true, 'left-button drag splits a 9-stack evenly into three stacks of 3');
   assert(itemTotal(state, 'minecraft:oak_planks') === 9, 'even drag-split conserves all planks');
@@ -290,10 +323,11 @@ async function run() {
   if (!source) throw new Error('Sandstone stack was not granted');
   await slot(page, source.index, 'left');
   state = await waitItemState(page, 'minecraft:sandstone', 5, s => s.carried.count === 5, 'pick up five sandstone');
-  const oneEachTargets = [20, 21, 22];
+  const oneEachTargets = [20, 21];
   await dragAcrossSlots(page, 19, oneEachTargets, 'right');
+  const oneEachSlots = [19, ...oneEachTargets];
   state = await waitItemState(page, 'minecraft:sandstone', 5,
-    s => oneEachTargets.every(i => s.slots.find(x => x.index === i).count === 1) && s.carried.count === 2,
+    s => oneEachSlots.every(i => s.slots.find(x => x.index === i).count === 1) && s.carried.count === 2,
     'right drag inserts one into each slot');
   assert(true, 'right-button drag places one item in each of three selected slots');
   assert(itemTotal(state, 'minecraft:sandstone') === 5, 'one-each drag-split conserves all sandstone');
@@ -328,7 +362,116 @@ async function run() {
     'shift-click moves stack back across inventory regions');
   assert(true, 'Shift-click quick-moves the same stack back to its original inventory region');
 
-  // E. Two-by-two player crafting: four planks -> one crafting table; take output by click.
+  // E. Double-click first merges one stack, then PICKUP_ALL gathers remaining matching stacks.
+  await closeMenu(page);
+  await command(page, '/clear @s');
+  await command(page, '/give @s minecraft:torch 64');
+  state = await ensureInventory(page);
+  source = findSlot(state, 'minecraft:torch', 9, 45);
+  if (!source || source.count !== 64) throw new Error('Torch stack for pickup-all test was not granted');
+  const firstTorchSlot = source.index;
+  const secondTorchSlot = findEmptySlot(state, 9, 35, [firstTorchSlot]);
+  if (!secondTorchSlot) throw new Error('No empty slot for the second torch stack');
+
+  // Make a 32-stack and divide the other 32 across three slots (10/11 each).
+  await slot(page, firstTorchSlot, 'right');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 32 && s.slots.find(x => x.index === firstTorchSlot).count === 32,
+    'pickup half of 64 torches');
+  await slot(page, secondTorchSlot.index, 'left');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 0 && s.slots.find(x => x.index === secondTorchSlot.index).count === 32,
+    'place first half into a separate slot');
+  await slot(page, secondTorchSlot.index, 'left');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 32 && s.slots.find(x => x.index === secondTorchSlot.index).count === 0,
+    'pick up second half to split across three slots');
+  const splitSlotB = findEmptySlot(state, 9, 35, [firstTorchSlot, secondTorchSlot.index]);
+  if (!splitSlotB) throw new Error('No second empty slot for pickup-all fixture');
+  const splitSlotC = findEmptySlot(state, 9, 35, [firstTorchSlot, secondTorchSlot.index, splitSlotB.index]);
+  if (!splitSlotC) throw new Error('No third empty slot for pickup-all fixture');
+  const splitSlots = [secondTorchSlot.index, splitSlotB.index, splitSlotC.index];
+  await dragAcrossSlots(page, splitSlots[0], splitSlots.slice(1), 'left');
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => splitSlots.every(i => s.slots.find(x => x.index === i).count > 0) && s.carried.count === 0,
+    'split 32 torches across three matching slots');
+  assert(true, 'left drag creates three matching stacks for double-click pickup-all');
+  assert(itemTotal(state, 'minecraft:torch') === 64, 'pickup-all fixture conserves every torch');
+
+  // Pick up the isolated 32-stack. First click on splitSlots[0] merges that stack;
+  // the second click must then gather the two remaining matching stacks.
+  await slot(page, firstTorchSlot, 'left');
+  state = await waitForProbe(page, s => s.carried.id === 'minecraft:torch' && s.carried.count === 32,
+    'pick up isolated 32 torch stack before pickup-all');
+  const allPoint = await guiPoint(page, state,
+    state.slots.find(x => x.index === splitSlots[0]).x,
+    state.slots.find(x => x.index === splitSlots[0]).y);
+  await page.mouse.dblclick(allPoint.x, allPoint.y, { button: 'left', delay: 60 });
+  state = await waitItemState(page, 'minecraft:torch', 64,
+    s => s.carried.count === 64 &&
+      s.slots.find(x => x.index === firstTorchSlot).count === 0 &&
+      splitSlots.every(i => s.slots.find(x => x.index === i).count === 0),
+    'double-click pickup-all gathers all remaining matching stacks');
+  assert(true, 'double-click PICKUP_ALL gathers the other two stacks after the first stack merges');
+  assert(itemTotal(state, 'minecraft:torch') === 64, 'double-click pickup-all conserves all 64 torches');
+
+  // F. Number-key swaps exchange a hotbar slot with the hovered inventory slot.
+  await closeMenu(page);
+  await command(page, '/clear @s');
+  await command(page, '/give @s minecraft:apple 1');
+  await command(page, '/give @s minecraft:stone 1');
+  await command(page, '/give @s minecraft:dirt 1');
+  state = await ensureInventory(page);
+  let appleSource = findSlot(state, 'minecraft:apple', 9, 44);
+  let stoneSource = findSlot(state, 'minecraft:stone', 9, 44);
+  let dirtSource = findSlot(state, 'minecraft:dirt', 9, 44);
+  if (!appleSource || !stoneSource || !dirtSource) throw new Error('Apple, stone, and dirt are required for the hotbar swap test');
+
+  // Put a distinct apple in hotbar slot 1 and move the swap candidates to main inventory.
+  if (appleSource.index !== 36) {
+    await slot(page, appleSource.index, 'left');
+    await slot(page, 36, 'left');
+    state = await waitForProbe(page, s => s.carried.count === 0 &&
+      s.slots.find(x => x.index === 36).id === 'minecraft:apple',
+      'place apple into hotbar slot one');
+  }
+  stoneSource = findSlot(state, 'minecraft:stone', 9, 44);
+  dirtSource = findSlot(state, 'minecraft:dirt', 9, 44);
+  if (!stoneSource || !dirtSource) throw new Error('Stone and dirt disappeared while preparing hotbar swap test');
+  const stoneMainTarget = findEmptySlot(state, 9, 35, [stoneSource.index, dirtSource.index]);
+  if (!stoneMainTarget) throw new Error('No empty main-inventory slot for stone');
+  await slot(page, stoneSource.index, 'left');
+  await slot(page, stoneMainTarget.index, 'left');
+  state = await waitForProbe(page, s => s.carried.count === 0 &&
+    s.slots.find(x => x.index === stoneMainTarget.index).id === 'minecraft:stone',
+    'move stone into main inventory');
+  dirtSource = findSlot(state, 'minecraft:dirt', 9, 44);
+  const dirtMainTarget = findEmptySlot(state, 9, 35, [stoneMainTarget.index, dirtSource.index]);
+  if (!dirtSource || !dirtMainTarget) throw new Error('No empty main-inventory slot for dirt');
+  await slot(page, dirtSource.index, 'left');
+  await slot(page, dirtMainTarget.index, 'left');
+  state = await waitForProbe(page, s => s.carried.count === 0 &&
+    s.slots.find(x => x.index === dirtMainTarget.index).id === 'minecraft:dirt',
+    'move dirt into main inventory');
+
+  await moveToSlot(page, stoneMainTarget.index);
+  await page.keyboard.press('1');
+  state = await waitForProbe(page, s => s.slots.find(x => x.index === 36).id === 'minecraft:stone' &&
+    s.slots.find(x => x.index === stoneMainTarget.index).id === 'minecraft:apple',
+    'number-key swaps stone with apple in hotbar slot one');
+  assert(true, 'number-key 1 swaps a hovered inventory item with the hotbar item');
+  await moveToSlot(page, dirtMainTarget.index);
+  await page.keyboard.press('1');
+  state = await waitForProbe(page, s => s.slots.find(x => x.index === 36).id === 'minecraft:dirt' &&
+    s.slots.find(x => x.index === dirtMainTarget.index).id === 'minecraft:stone',
+    'number-key swaps dirt with the current hotbar item');
+  assert(true, 'a second number-key swap returns the prior hotbar item to the hovered slot');
+  assert(itemTotal(state, 'minecraft:stone') === 1 && itemTotal(state, 'minecraft:dirt') === 1 &&
+    itemTotal(state, 'minecraft:apple') === 1,
+    'number-key hotbar swaps conserve all three item stacks');
+
+  // G. Two-by-two player crafting: four planks -> one crafting table; take output by click.
+
   await closeMenu(page);
   await command(page, '/clear @s');
   await command(page, '/give @s minecraft:oak_planks 4');
@@ -357,7 +500,7 @@ async function run() {
     'move crafting table into hotbar');
   assert(true, 'crafted block can be moved into a hotbar slot');
 
-  // F. Place the crafted block into real generated terrain and require a server-side placement receipt.
+  // H. Place the crafted block into real generated terrain and require a server-side placement receipt.
   await closeMenu(page);
   await command(page, '/setblock ~ ~ ~3 minecraft:stone');
   await command(page, '/tp @s ~ ~ ~ 0 20');
@@ -375,7 +518,7 @@ async function run() {
   assert(placeEvent.remainingItemCount === 0, 'placing the single crafted table decrements the stack from 1 to 0', placeEvent);
   assert(placeEvent.blockId === 'minecraft:crafting_table', 'integrated server confirms a crafting table was placed', placeEvent);
 
-  // G. Use a placed crafting table; craft a chest in the real 3x3 menu and shift-click its result.
+  // I. Use a placed crafting table; craft a chest in the real 3x3 menu and shift-click its result.
   await command(page, '/give @s minecraft:oak_planks 8');
   await page.mouse.click(metrics.left + metrics.width / 2, metrics.top + metrics.height / 2, { button: 'right' });
   state = await waitForProbe(page, s => s.menu === 'CraftingMenu', 'placed crafting table opens 3x3 crafting menu', 12000);
@@ -403,7 +546,7 @@ async function run() {
   assert(true, 'Shift-click collects the crafting output into inventory and consumes all eight ingredients');
   assert(itemTotal(state, 'minecraft:oak_planks') === 0, '3x3 chest recipe consumes all eight planks');
 
-  // H. Furnace recipe tests a second full 3x3 pattern and result path.
+  // J. Furnace recipe tests a second full 3x3 pattern and result path.
   await closeMenu(page);
   await command(page, '/clear @s');
   await command(page, '/give @s minecraft:cobblestone 8');
@@ -426,22 +569,23 @@ async function run() {
     'collect furnace result and consume cobblestone');
   assert(true, 'crafting result click collects the furnace and consumes all eight cobblestone');
 
-  // I. Place exactly one block from an eight-block stack; server receipt must show seven remain.
+  // K. Place exactly one block from an eight-block stack; server receipt must show seven remain.
   await closeMenu(page);
   await command(page, '/clear @s');
   await command(page, '/give @s minecraft:oak_planks 8');
   state = await ensureInventory(page);
   source = findSlot(state, 'minecraft:oak_planks', 9, 45);
   if (!source) throw new Error('Eight oak planks not granted for block placement test');
-  const plankHotbarTarget = state.slots.find(x => x.index >= 36 && x.index <= 44 &&
-    x.active && x.count === 0 && x.index !== source.index);
-  if (!plankHotbarTarget) throw new Error('No empty hotbar slot for the eight-plank placement test');
-  await slot(page, source.index, 'left');
-  await slot(page, plankHotbarTarget.index, 'left');
+  if (source.index !== 36) {
+    const hotbarOne = state.slots.find(x => x.index === 36);
+    if (!hotbarOne || hotbarOne.count !== 0) throw new Error('Hotbar slot one must be empty after /clear');
+    await slot(page, source.index, 'left');
+    await slot(page, 36, 'left');
+  }
   state = await waitForProbe(page, s => s.carried.count === 0 &&
-    s.slots.find(x => x.index === plankHotbarTarget.index).id === 'minecraft:oak_planks' &&
-    s.slots.find(x => x.index === plankHotbarTarget.index).count === 8,
-    'move eight planks to hotbar');
+    s.slots.find(x => x.index === 36).id === 'minecraft:oak_planks' &&
+    s.slots.find(x => x.index === 36).count === 8,
+    'move eight planks into hotbar slot one');
   await closeMenu(page);
   await command(page, '/setblock ~ ~ ~-3 minecraft:stone');
   await command(page, '/tp @s ~ ~ ~ 180 20');
@@ -459,12 +603,67 @@ async function run() {
   assert(placeEvent.remainingItemCount === 7,
     'right-click places exactly one oak plank from a stack of eight (8 -> 7)', placeEvent);
 
+  // L. Survival mining: server confirms a stone break and the correct tool yields a cobblestone drop.
+  await closeMenu(page);
+  await command(page, '/clear @s');
+  await command(page, '/give @s minecraft:wooden_pickaxe 1');
+  state = await ensureInventory(page);
+  source = findSlot(state, 'minecraft:wooden_pickaxe', 9, 45);
+  if (!source) throw new Error('Wooden pickaxe was not granted for mining test');
+  if (source.index !== 36) {
+    const hotbarOne = state.slots.find(x => x.index === 36);
+    if (!hotbarOne || hotbarOne.count !== 0) throw new Error('Hotbar slot one must be empty for mining test');
+    await slot(page, source.index, 'left');
+    await slot(page, 36, 'left');
+    state = await waitForProbe(page, s => s.carried.count === 0 &&
+      s.slots.find(x => x.index === 36).id === 'minecraft:wooden_pickaxe',
+      'move wooden pickaxe into hotbar slot one');
+  }
+  await closeMenu(page);
+  await command(page, '/gamemode survival');
+  await command(page, '/setblock ~ ~ ~3 minecraft:stone');
+  await command(page, '/tp @s ~ ~ ~ 0 20');
+  await page.keyboard.press('1');
+  await sleep(400);
+  const beforeBlockBreak = await page.evaluate(() => (window.__eaglerBlockBreakEvents || []).length);
+  const miningCanvas = await canvasMetrics(page);
+  const miningPoint = {
+    x: miningCanvas.left + miningCanvas.width / 2,
+    y: miningCanvas.top + miningCanvas.height / 2
+  };
+  await page.mouse.move(miningPoint.x, miningPoint.y);
+  await page.mouse.down({ button: 'left' });
+  await sleep(5000);
+  await page.mouse.up({ button: 'left' });
+  await page.waitForFunction(
+    before => (window.__eaglerBlockBreakEvents || []).length > before &&
+      window.__eaglerLastBlockBreak?.blockId === 'minecraft:stone',
+    beforeBlockBreak, { timeout: 15000 }
+  );
+  const breakEvent = await page.evaluate(() => window.__eaglerLastBlockBreak);
+  assert(breakEvent.blockId === 'minecraft:stone',
+    'integrated server confirms the Survival stone block was broken', breakEvent);
+  assert(Number.isInteger(breakEvent.x) && Number.isInteger(breakEvent.y) && Number.isInteger(breakEvent.z),
+    'server break receipt contains exact block coordinates', breakEvent);
+
+  // Move into pickup range of the dropped item, then assert the drop entered player inventory.
+  await page.keyboard.down('w');
+  await sleep(700);
+  await page.keyboard.up('w');
+  await sleep(1800);
+  state = await ensureInventory(page);
+  const minedCobblestone = findSlot(state, 'minecraft:cobblestone', 9, 45);
+  assert(!!minedCobblestone && minedCobblestone.count >= 1,
+    'mining stone with a wooden pickaxe produces and collects a cobblestone drop',
+    minedCobblestone || state.slots.filter(x => x.index >= 9 && x.index <= 45));
+
   // Final diagnostics and invariants.
   const finalState = await page.evaluate(() => ({
     worldReady: window.__eaglerWorldReady === true,
     terrainReady: window.__eaglerTerrainReady === true,
     inventoryProbe: window.__eaglerInventoryState,
     blockPlacementEvents: window.__eaglerBlockPlacementEvents || [],
+    blockBreakEvents: window.__eaglerBlockBreakEvents || [],
     pageErrors: window.__gameplayPageErrors || []
   }));
   assert(finalState.worldReady && finalState.terrainReady, 'world remains loaded after inventory and crafting tests');
@@ -494,6 +693,17 @@ run().catch(async error => {
       results,
       at: new Date().toISOString()
     }, null, 2));
+    if (activePage) {
+      const diagnostic = await activePage.evaluate(() => ({
+        activeElement: document.activeElement?.tagName || null,
+        pointerLocked: !!document.pointerLockElement,
+        keyEvents: window.__qaKeyEvents || [],
+        inventoryState: window.__eaglerInventoryState || null,
+        gameReady: window.__eaglerGameReady === true
+      })).catch(e => ({ diagnosticError: String(e) }));
+      fs.writeFileSync(path.join(screenshotsDir, 'gameplay-input-diagnostics.json'), JSON.stringify(diagnostic, null, 2));
+      await activePage.screenshot({ path: path.join(screenshotsDir, 'gameplay-failure.png'), timeout: 10000 }).catch(() => {});
+    }
   } catch (_) {}
   process.exit(1);
 });
