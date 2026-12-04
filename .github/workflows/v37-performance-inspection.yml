@@ -211,6 +211,36 @@ jobs:
           print(f"AUTOTEST_MATCHES_SHOWN={found}")
           PY
 
+      - name: Inspect exact inventory behavior and creative test-world setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          project=Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project")
+          specs={
+            "game/src/main/java/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.java":[(1,320)],
+            "game/src/main/java/net/minecraft/client/gui/screens/TitleScreen.java":[(140,215)],
+            "platform-teavm/src/main/java/net/lax1dude/eaglercraft/v1_8/internal/PlatformBootSignal.java":[(1,100)],
+            "game/src/main/java/net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.java":[(280,485)],
+            "game/src/main/java/net/minecraft/world/inventory/AbstractContainerMenu.java":[(325,560),(560,735)],
+            "game/src/main/java/net/minecraft/world/inventory/CraftingMenu.java":[(1,175)],
+            "game/src/main/java/net/minecraft/client/multiplayer/MultiPlayerGameMode.java":[(210,390)],
+          }
+          for rel,ranges in specs.items():
+            p=project/rel
+            print(f"\\n========== {rel} ==========")
+            if not p.exists():
+              print("MISSING")
+              continue
+            lines=p.read_text(errors="replace").splitlines()
+            for start,end in ranges:
+              if start>len(lines): continue
+              print(f"@@ lines {start}-{min(end,len(lines))}")
+              for n in range(start,min(end,len(lines))+1):
+                print(f"{n:5}: {lines[n-1]}")
+          PY
+
       - name: Extract exact upload loop, staging-full path, and EEP references
         shell: bash
         run: |
