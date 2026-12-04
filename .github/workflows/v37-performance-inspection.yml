@@ -135,62 +135,79 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import re
           root=Path("handoff/V37-26.2-Handoff-20261202")
           project=root/"SOURCE/project"
-          print("========== GAMEPLAY PLAN DOCUMENTS ==========")
-          plan=root/"PLAN"
-          for p in sorted(plan.rglob("*")) if plan.exists() else []:
-            if p.is_file():
-              print(f"--- {p.relative_to(root)} ({p.stat().st_size} bytes) ---")
-              if p.suffix.lower() in {".md",".txt"} and p.stat().st_size<100000:
-                print(p.read_text(errors="replace"))
-          print("\\n========== INVENTORY / CRAFT / ITEM SOURCE INVENTORY ==========")
           java=project/"game/src/main/java"
-          name=re.compile(r"(AbstractContainerScreen|AbstractContainerMenu|ContainerScreen|InventoryMenu|CraftingMenu|CraftingScreen|Slot|ItemStack|Inventory|RecipeBook|CreativeModeInventoryScreen|AnvilScreen|SmithingScreen|BrewingStandScreen|MerchantScreen|ChestScreen|MultiPlayerGameMode|ServerPlayerGameMode|BlockItem|BlockPlaceContext|BlockHitResult|PlayerController|GameMode).*\\.java$",re.I)
-          selected=[p for p in java.rglob("*.java") if name.search(p.name)]
+          print("========== PLAN FILE INVENTORY ==========")
+          plan=root/"PLAN"
+          if plan.exists():
+            for p in sorted(plan.rglob("*")):
+              if p.is_file():
+                print(f"{p.relative_to(root)}\\t{p.stat().st_size} bytes")
+          print("\\n========== GAMEPLAY A/B + V38 PLAN DOCUMENTS ==========")
+          for name in ["GAMEPLAY-AB-TEST.md","V38-NEXT-PLAN.md","CURRENT-STATE.md","V37-README.md"]:
+            for p in [root/"PLAN"/name,root/name]:
+              if p.is_file():
+                print(f"\\n--- {p.relative_to(root)} ---")
+                print(p.read_text(errors="replace")[:40000])
+          names=[
+            "AbstractContainerScreen","AbstractContainerMenu","ContainerScreen","InventoryMenu",
+            "CraftingMenu","CraftingScreen","Slot","ItemStack","Inventory","RecipeBook",
+            "CreativeModeInventoryScreen","AnvilScreen","SmithingScreen","BrewingStandScreen",
+            "MerchantScreen","ChestScreen","MultiPlayerGameMode","ServerPlayerGameMode",
+            "BlockItem","BlockPlaceContext","BlockHitResult","PlayerController","ClientPacketListener"
+          ]
+          print("\\n========== INVENTORY / CRAFT / ITEM / PLACEMENT SOURCE INVENTORY ==========")
+          selected=[]
+          for p in java.rglob("*.java"):
+            if any(n.lower() in p.name.lower() for n in names):
+              selected.append(p)
           for p in sorted(selected):
             print(f"{p.relative_to(project)}\\t{p.stat().st_size} bytes")
           print(f"JAVA_FILES_MATCHED={len(selected)}")
-          terms=re.compile(r"mouseClicked|mouseDragged|mouseReleased|slotClicked|quickMoveStack|clicked\\(|clickMenuButton|PICKUP|QUICK_MOVE|CLONE|THROW|SWAP|PICKUP_ALL|placeBlock|useItemOn|useItem\\(",re.I)
-          priority=re.compile(r"(AbstractContainerScreen|AbstractContainerMenu|Slot|InventoryMenu|CraftingMenu|ItemStack|MultiPlayerGameMode|BlockItem|BlockPlaceContext|ClientPacketListener)")
-          print("\\n========== CLICK / CRAFT / PLACE METHODS ==========")
+          tokens=[
+            "mouseClicked","mouseDragged","mouseReleased","slotClicked","quickMoveStack",
+            "clickMenuButton","PICKUP","QUICK_MOVE","CLONE","THROW","SWAP","PICKUP_ALL",
+            "placeBlock","useItemOn","useItem(","getCarried","setCarried","onTake",
+            "mayPlace","safeInsert","moveItemStackTo","clearOrCountMatchingItems"
+          ]
+          print("\\n========== INVENTORY / CRAFT / PLACE METHOD EXCERPTS ==========")
           emitted=0
-          for p in sorted(java.rglob("*.java")):
-            if not priority.search(p.name): continue
+          for p in sorted(selected):
             lines=p.read_text(errors="replace").splitlines()
-            hits=[i for i,x in enumerate(lines) if terms.search(x)]
+            hits=[i for i,line in enumerate(lines) if any(t in line for t in tokens)]
             if not hits: continue
-            print(f"\\n--- {p.relative_to(project)} ({len(hits)} matches) ---")
+            print(f"\\n--- {p.relative_to(project)} ({len(hits)} matching lines) ---")
             seen=set()
             for i in hits:
               lo,hi=max(0,i-5),min(len(lines),i+13)
               if any(n in seen for n in range(lo,hi)): continue
-              print(f"@@ {lo+1}-{hi}")
+              print(f"@@ lines {lo+1}-{hi}")
               for n in range(lo,hi): print(f"{n+1:5}: {lines[n]}")
               seen.update(range(lo,hi)); emitted+=1
-              if emitted>=180: break
-            if emitted>=180: break
-          print("\\n========== EXISTING GAMEPLAY TESTS AND AUTOTEST HOOKS ==========")
+              if emitted>=120: break
+            if emitted>=120: break
+          print("\\n========== EXISTING TESTS / TEST ENTRYPOINTS ==========")
           for p in sorted(project.rglob("*")):
-            if not p.is_file() or p.suffix.lower() not in {".java",".js",".mjs",".cjs",".ts",".md",".sh"}: continue
-            if re.search(r"(test|spec|autotest|gameplay|inventory|craft)",str(p),re.I):
+            if p.is_file() and (
+              "test" in p.name.lower() or "spec" in p.name.lower() or
+              "autotest" in p.name.lower() or any(x in str(p).lower() for x in ["inventory","crafting"])
+            ):
               print(f"{p.relative_to(project)}\\t{p.stat().st_size} bytes")
-          print("\\n========== AUTOTEST HOOK IMPLEMENTATIONS ==========")
-          hook=re.compile(r"__eaglerAutoTest|eaglerAutoTest|autoTest",re.I)
+          print("\\n========== AUTOTEST HOOK REFERENCES ==========")
           found=0
           for p in sorted(project.rglob("*")):
             if not p.is_file() or p.suffix.lower() not in {".java",".js",".mjs",".ts"}: continue
             try: lines=p.read_text(errors="replace").splitlines()
             except OSError: continue
-            hits=[i for i,x in enumerate(lines) if hook.search(x)]
+            hits=[i for i,line in enumerate(lines) if "__eaglerAutoTest" in line or "eaglerAutoTest" in line]
             if hits:
-              print(f"--- {p.relative_to(project)} ---")
-              for i in hits[:12]:
-                lo,hi=max(0,i-4),min(len(lines),i+8)
+              print(f"\\n--- {p.relative_to(project)} ---")
+              for i in hits[:10]:
+                lo,hi=max(0,i-3),min(len(lines),i+8)
                 for n in range(lo,hi): print(f"{n+1:5}: {lines[n]}")
               found+=len(hits)
-              if found>80: break
+              if found>=100: break
           print(f"AUTOTEST_MATCHES_SHOWN={found}")
           PY
 
