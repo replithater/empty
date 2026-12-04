@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: v37-ten-minute-save-reload
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   stability-save-reload:
@@ -53,10 +53,16 @@ jobs:
           python3 .github/workflows/patch-v37-inline-epk.py "$V37_HTML" \
             2>&1 | tee stability-results/inline-epk-patch.log
 
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('.github/workflows/v37-ten-minute-save-reload.yml') }}
+
       - name: Install Playwright Chromium
         run: |
           set -euo pipefail
-          npm install --no-save playwright
+          npm install --no-save --no-audit --no-fund playwright
           npx playwright install --with-deps chromium
 
       - name: Serve V37 locally
@@ -104,14 +110,128 @@ jobs:
             const failedRequests = [];
             const takeEvidenceScreenshot = async path => {
               try {
-                await page.screenshot({ path, timeout: 120000 });
+                await page.screenshot({ path, timeout: 20000 });
                 console.log('[stability] Evidence screenshot captured:', path);
               } catch (error) {
-                // Evidence capture must not abort the gameplay/save/reload test;
-                // Chromium font readiness can stall while SwiftShader is overloaded.
                 console.log('[stability] Evidence screenshot unavailable:', path, String(error));
               }
             };
+
+            // The game UI is rendered into WebGL. Detect actual menu transitions
+            // using pixel signatures rather than fixed sleep durations.
+            const readScreenSignature = async () => {
+              const png = await page.screenshot({ type: 'png', timeout: 20000 });
+              return await page.evaluate(async encoded => {
+                const image = new Image();
+                image.src = 'data:image/png;base64,' + encoded;
+                await image.decode();
+                const canvas = document.createElement('canvas');
+                canvas.width = image.width;
+                canvas.height = image.height;
+                const context = canvas.getContext('2d', { willReadFrequently: true });
+                context.drawImage(image, 0, 0);
+                const sampleRegion = (x0, y0, x1, y1) => {
+                  const data = context.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+                  let totalLuma = 0, above80 = 0, brightGray = 0;
+                  const pixels = data.length / 4;
+                  for (let i = 0; i < data.length; i += 4) {
+                    const r = data[i], g = data[i + 1], b = data[i + 2];
+                    const luma = (r + g + b) / 3;
+                    totalLuma += luma;
+                    if (luma > 80) above80++;
+                    if (luma > 180 && Math.max(r, g, b) - Math.min(r, g, b) < 40) brightGray++;
+                  }
+                  return { meanLuma: totalLuma / pixels, above80Fraction: above80 / pixels, brightGray };
+                };
+                return {
+                  titleButton: sampleRegion(421, 372, 1019, 429),
+                  selectWorldHeader: sampleRegion(570, 15, 870, 55)
+                };
+              }, png.toString('base64'));
+            };
+            const isTitleScreen = s => s.titleButton.meanLuma > 60 && s.titleButton.above80Fraction > 0.65;
+            const isWorldSelectionScreen = s => s.selectWorldHeader.brightGray > 100;
+
+            const waitForScreen = async (label, predicate, timeoutMs) => {
+              const started = Date.now();
+              let last = null, nextLog = 0;
+              while (Date.now() - started < timeoutMs) {
+                last = await readScreenSignature();
+                if (predicate(last)) {
+                  console.log('[stability] Detected ' + label + ' screen:', JSON.stringify(last));
+                  return last;
+                }
+                if (Date.now() >= nextLog) {
+                  console.log('[stability] Waiting for ' + label + ' screen:', JSON.stringify(last));
+                  nextLog = Date.now() + 10000;
+                }
+                await page.waitForTimeout(2000);
+              }
+              throw new Error('Timed out waiting for ' + label + ' screen after ' + timeoutMs +
+                ' ms; last signature=' + JSON.stringify(last));
+            };
+
+            const saveAndReload = async (label, options = {}) => {
+              if (options.pauseAlreadyOpen !== true) {
+                await page.mouse.click(720, 450);
+                await page.keyboard.press('Escape');
+                await page.waitForTimeout(1200);
+              }
+              await takeEvidenceScreenshot('stability-results/' + label + '-pause-menu-before-save.png');
+              await page.evaluate(() => { window.__eaglerAutoTest = null; });
+              await page.mouse.click(720, 513);
+              console.log('[stability] ' + label + ': clicked Pause -> Save and Quit to Title.');
+              await waitForScreen(label + ' title', isTitleScreen, 120000);
+              await page.evaluate(() => {
+                window.__eaglerWorldReady = false;
+                window.__eaglerTerrainReady = false;
+              });
+              await takeEvidenceScreenshot('stability-results/' + label + '-title-after-save-quit.png');
+              await page.mouse.click(720, 400);
+              await waitForScreen(label + ' world selection', isWorldSelectionScreen, 180000);
+              await takeEvidenceScreenshot('stability-results/' + label + '-world-select.png');
+              await page.mouse.click(720, 205);
+              await page.waitForTimeout(500);
+              await page.keyboard.press('Enter');
+              console.log('[stability] ' + label + ': selected persisted world row at x=720,y=205 and pressed Enter.');
+              try {
+                await page.waitForFunction(
+                  () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
+                  null, { timeout: 240000 }
+                );
+              } catch (error) {
+                await takeEvidenceScreenshot('stability-results/' + label + '-reload-timeout.png');
+                throw new Error(label + ': saved world did not become terrain-ready within 240 seconds: ' + String(error));
+              }
+              await page.waitForTimeout(5000);
+              const state = await page.evaluate(async () => {
+                let databases = [];
+                try { if (indexedDB.databases) databases = await indexedDB.databases(); } catch (e) {}
+                const canvases = [...document.querySelectorAll('#game_frame canvas')];
+                const logs = Array.isArray(window.__log) ? window.__log.slice(-120) : [];
+                return {
+                  title: document.title,
+                  worldReady: window.__eaglerWorldReady === true,
+                  terrainReady: window.__eaglerTerrainReady === true,
+                  gameReady: window.__eaglerGameReady === true,
+                  menuReady: window.__eaglerMenuReady === true,
+                  shellError: window.__err || null,
+                  crash: !!document.querySelector('._eaglercraftX_crash_element'),
+                  canvases: canvases.map(c => ({ width: c.width, height: c.height, webgl2: !!c.getContext('webgl2') })),
+                  epks: window.__eaglerInlineEPKLoaded || {},
+                  databases, logs
+                };
+              });
+              await takeEvidenceScreenshot('stability-results/' + label + '-after-save-reload.png');
+              if (!state.worldReady || !state.terrainReady || state.shellError || state.crash) {
+                throw new Error(label + ': reloaded world state is not healthy: ' + JSON.stringify({
+                  worldReady: state.worldReady, terrainReady: state.terrainReady,
+                  shellError: state.shellError, crash: state.crash
+                }));
+              }
+              return state;
+            };
+
             page.on('pageerror', error => pageErrors.push(String(error.stack || error)));
             page.on('console', message => {
               if (message.type() === 'error') consoleErrors.push(message.text());
@@ -142,6 +262,14 @@ jobs:
               indexedDb: null
             }));
             console.log('[stability] Initial state:', JSON.stringify(initial));
+
+            // Fail fast on save/reload navigation before starting the required
+            // ten-minute stability phase.
+            const preflight = await saveAndReload('preflight');
+            console.log('[stability] Preflight save/reload passed:', JSON.stringify({
+              worldReady: preflight.worldReady, terrainReady: preflight.terrainReady,
+              shellError: preflight.shellError, crash: preflight.crash
+            }));
 
             // Leave the player in the normal world and exercise repeated input.
             // Keep the route close to the spawn point: the earlier long forward
@@ -271,85 +399,12 @@ jobs:
               await takeEvidenceScreenshot('stability-results/v37-after-respawn.png');
             }
 
-            // Remove only the auto-create flag before returning to title; it must
-            // not generate a replacement world on the next title-screen visit.
-            await page.evaluate(() => { window.__eaglerAutoTest = null; });
-            if (!deathDuringMovement) {
-              await page.mouse.click(720, 450);
-              await page.keyboard.press('Escape');
-              await page.waitForTimeout(1200);
-            }
-            // When a death was handled above, Escape already opened the pause
-            // menu immediately after respawn; do not spend another second in-world.
-            await takeEvidenceScreenshot('stability-results/v37-pause-menu-before-save.png');
-            // Pause-menu probe evidence confirms the bottom full-width button:
-            // "Save and Quit to Title", center x=720,y=513 at 1440x900.
-            await page.mouse.click(720, 513);
-            console.log('[stability] Clicked normal Pause -> Save and Quit to Title.');
-            await page.waitForTimeout(15000);
-            await takeEvidenceScreenshot('stability-results/v37-title-after-save-quit.png');
-            // Clear the harness readiness markers only after the save/quit action.
-            // The reload must set them again; otherwise a stale true value from
-            // the first world could make the reload wait pass immediately.
-            await page.evaluate(() => {
-              window.__eaglerWorldReady = false;
-              window.__eaglerTerrainReady = false;
+            // Death recovery already opened the pause menu; otherwise open it here.
+            const reloaded = await saveAndReload('final', {
+              pauseAlreadyOpen: deathDuringMovement
             });
 
-            // The 1440x900 title-screen screenshot places the Singleplayer
-            // button at x=720,y=400 (not y=283, which hits the logo/background).
-            // Open the saved-world selection screen. Chromium/SwiftShader can
-            // take several seconds to finish the screen transition after this click;
-            // wait for it to settle before interacting with the list.
-            await page.mouse.click(720, 400);
-            await page.waitForTimeout(12000);
-            await takeEvidenceScreenshot('stability-results/v37-world-select-before-reload.png');
 
-            // Run #11's final screenshot proves the persisted New World row is
-            // centered around x=720,y=205. y=72 is the filter/search field, not
-            // a world entry; clicking it leaves the selection screen unchanged.
-            await page.mouse.click(720, 205);
-            await page.waitForTimeout(800);
-            await takeEvidenceScreenshot('stability-results/v37-world-select-selected.png');
-            await page.keyboard.press('Enter');
-            console.log('[stability] Clicked first saved-world row at x=720,y=205 and invoked Enter/joinWorld().');
-
-            let reloadWaitError = null;
-            try {
-              await page.waitForFunction(
-                () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
-                null, { timeout: 600000 }
-              );
-            } catch (error) {
-              reloadWaitError = String(error);
-              console.log('[stability] Reload wait did not reach terrain-ready:', reloadWaitError);
-            }
-            if (!reloadWaitError) {
-              await page.waitForTimeout(15000);
-            }
-
-            const reloaded = await page.evaluate(async () => {
-              let databases = [];
-              try {
-                if (indexedDB.databases) databases = await indexedDB.databases();
-              } catch (e) {}
-              const canvases = [...document.querySelectorAll('#game_frame canvas')];
-              const logs = Array.isArray(window.__log) ? window.__log.slice(-120) : [];
-              return {
-                title: document.title,
-                worldReady: window.__eaglerWorldReady === true,
-                terrainReady: window.__eaglerTerrainReady === true,
-                gameReady: window.__eaglerGameReady === true,
-                menuReady: window.__eaglerMenuReady === true,
-                shellError: window.__err || null,
-                crash: !!document.querySelector('._eaglercraftX_crash_element'),
-                canvases: canvases.map(c => ({ width: c.width, height: c.height, webgl2: !!c.getContext('webgl2') })),
-                epks: window.__eaglerInlineEPKLoaded || {},
-                databases,
-                logs
-              };
-            });
-            await page.screenshot({ path: 'stability-results/v37-after-save-reload.png' });
 
             const relevantConsoleErrors = consoleErrors.filter(text =>
               /SHELL_ERR|Could not download EPK|CORS policy|eagler-inline-payload|Integrated server crashed|failed to load resource/i.test(text));
@@ -359,6 +414,13 @@ jobs:
             const report = {
               browser: browser.version(),
               initial,
+              preflight: {
+                worldReady: preflight.worldReady,
+                terrainReady: preflight.terrainReady,
+                gameReady: preflight.gameReady,
+                shellError: preflight.shellError,
+                crash: preflight.crash
+              },
               tenMinuteStartedAt: startedAt,
               tenMinuteInputCycles: cycles,
               tenMinuteMovementDurationMs: telemetry.reduce((a, x) => a + x.elapsedMs, 0),
@@ -383,8 +445,11 @@ jobs:
                 afterTenMinutes.shellError || afterTenMinutes.crash) {
               throw new Error('10-minute movement period failed its stability criteria');
             }
-            if (reloadWaitError || !reloaded.worldReady || !reloaded.terrainReady || reloaded.shellError || reloaded.crash) {
-              throw new Error('Saved world did not reload to terrain-ready');
+            if (!preflight.worldReady || !preflight.terrainReady || preflight.shellError || preflight.crash) {
+              throw new Error('Preflight save/reload did not reach a healthy terrain-ready world');
+            }
+            if (!reloaded.worldReady || !reloaded.terrainReady || reloaded.shellError || reloaded.crash) {
+              throw new Error('Saved world did not reload to terrain-ready after ten-minute movement');
             }
             if (pageErrors.length || relevantConsoleErrors.length || relevantFailedRequests.length) {
               throw new Error('Browser/runtime/EPK errors were recorded during stability/reload');
