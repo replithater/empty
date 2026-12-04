@@ -137,21 +137,31 @@ screen = replace_once(
 screen = replace_once(
     screen,
     "   public void extractCarriedItem(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY) {",
-    '''   private void publishAutotestInventoryProbe() {
+    '''   private static void appendAutotestItem(final StringBuilder json, final ItemStack stack) {
+      json.append('{').append('"').append("id").append('"').append(':').append('"')
+         .append(stack.isEmpty() ? "minecraft:air" : BuiltInRegistries.ITEM.getKey(stack.getItem()).toString())
+         .append('"').append(',').append('"').append("count").append('"').append(':')
+         .append(stack.isEmpty() ? 0 : stack.getCount()).append('}');
+   }
+
+   private void publishAutotestInventoryProbe() {
       if (!PlatformBootSignal.autoTestInventory()) {
          return;
       }
 
       StringBuilder json = new StringBuilder(512 + this.menu.slots.size() * 96);
-      json.append("{\\\\\\"screen\\\\\\":\\\\\\"").append(this.getClass().getSimpleName())
-         .append("\\\\\\",\\\\\\"menu\\\\\\":\\\\\\"").append(this.menu.getClass().getSimpleName())
-         .append("\\\\\\",\\\\\\"screenWidth\\\\\\":").append(this.width)
-         .append(",\\\\\\"screenHeight\\\\\\":").append(this.height)
-         .append(",\\\\\\"left\\\\\\":").append(this.leftPos)
-         .append(",\\\\\\"top\\\\\\":").append(this.topPos)
-         .append(",\\\\\\"imageWidth\\\\\\":").append(this.imageWidth)
-         .append(",\\\\\\"imageHeight\\\\\\":").append(this.imageHeight)
-         .append(",\\\\\\"slots\\\\\\":[");
+      json.append('{').append('"').append("screen").append('"').append(':').append('"')
+         .append(this.getClass().getSimpleName()).append('"').append(',').append('"')
+         .append("menu").append('"').append(':').append('"')
+         .append(this.menu.getClass().getSimpleName()).append('"').append(',');
+      json.append('"').append("screenWidth").append('"').append(':').append(this.width).append(',')
+         .append('"').append("screenHeight").append('"').append(':').append(this.height).append(',')
+         .append('"').append("left").append('"').append(':').append(this.leftPos).append(',')
+         .append('"').append("top").append('"').append(':').append(this.topPos).append(',')
+         .append('"').append("imageWidth").append('"').append(':').append(this.imageWidth).append(',')
+         .append('"').append("imageHeight").append('"').append(':').append(this.imageHeight).append(',')
+         .append('"').append("slots").append('"').append(':').append('[');
+
       boolean first = true;
       for (Slot slot : this.menu.slots) {
          if (!first) {
@@ -159,26 +169,25 @@ screen = replace_once(
          }
          first = false;
          ItemStack stack = slot.getItem();
-         json.append("{\\\\\\"index\\\\\\":").append(slot.index)
-            .append(",\\\\\\"x\\\\\\":").append(this.leftPos + slot.x + 8)
-            .append(",\\\\\\"y\\\\\\":").append(this.topPos + slot.y + 8)
-            .append(",\\\\\\"active\\\\\\":").append(slot.isActive())
-            .append(",\\\\\\"id\\\\\\":\\\\\\"")
+         json.append('{').append('"').append("index").append('"').append(':').append(slot.index).append(',')
+            .append('"').append("x").append('"').append(':').append(this.leftPos + slot.x + 8).append(',')
+            .append('"').append("y").append('"').append(':').append(this.topPos + slot.y + 8).append(',')
+            .append('"').append("active").append('"').append(':').append(slot.isActive()).append(',')
+            .append('"').append("id").append('"').append(':').append('"')
             .append(stack.isEmpty() ? "minecraft:air" : BuiltInRegistries.ITEM.getKey(stack.getItem()).toString())
-            .append("\\\\\\",\\\\\\"count\\\\\\":").append(stack.isEmpty() ? 0 : stack.getCount())
-            .append('}');
+            .append('"').append(',').append('"').append("count").append('"').append(':')
+            .append(stack.isEmpty() ? 0 : stack.getCount()).append('}');
       }
-      ItemStack carried = this.menu.getCarried();
-      json.append("],\\\\\\"carried\\\\\\":{\\\\\\"id\\\\\\":\\\\\\"")
-         .append(carried.isEmpty() ? "minecraft:air" : BuiltInRegistries.ITEM.getKey(carried.getItem()).toString())
-         .append("\\\\\\",\\\\\\"count\\\\\\":").append(carried.isEmpty() ? 0 : carried.getCount()).append('}');
+
+      json.append(']').append(',').append('"').append("carried").append('"').append(':');
+      appendAutotestItem(json, this.menu.getCarried());
       if (this.minecraft.player != null) {
-         json.append(",\\\\\\"player\\\\\\":{\\\\\\"x\\\\\\":").append(this.minecraft.player.getX())
-            .append(",\\\\\\"y\\\\\\":").append(this.minecraft.player.getY())
-            .append(",\\\\\\"z\\\\\\":").append(this.minecraft.player.getZ())
-            .append(",\\\\\\"yaw\\\\\\":").append(this.minecraft.player.getYRot())
-            .append(",\\\\\\"pitch\\\\\\":").append(this.minecraft.player.getXRot());
-         json.append('}');
+         json.append(',').append('"').append("player").append('"').append(':').append('{')
+            .append('"').append("x").append('"').append(':').append(this.minecraft.player.getX()).append(',')
+            .append('"').append("y").append('"').append(':').append(this.minecraft.player.getY()).append(',')
+            .append('"').append("z").append('"').append(':').append(this.minecraft.player.getZ()).append(',')
+            .append('"').append("yaw").append('"').append(':').append(this.minecraft.player.getYRot()).append(',')
+            .append('"').append("pitch").append('"').append(':').append(this.minecraft.player.getXRot()).append('}');
       }
       json.append('}');
       PlatformBootSignal.reportInventoryProbe(json.toString());
