@@ -153,22 +153,40 @@ function summarizeWorkerTelemetry(samples) {
 
 function toCsv(rows) {
   const columns = [
-    'mode','repeat','seed','renderDistance','simulationDistance','userAgent','hardwareConcurrency',
-    'deviceMemoryGb','webglRenderer','timeToWorldTerrainReadyMs',
-    'stationaryMedianFps','stationaryOnePercentLowFps','stationaryP95FrameMs','stationaryP99FrameMs',
-    'stationaryFramesOver33ms','stationaryFramesOver50ms',
-    'movementMedianFps','movementOnePercentLowFps','movementP95FrameMs','movementP99FrameMs',
-    'movementFramesOver33ms','movementFramesOver50ms',
-    'peakPendingGpuUploadBytes','meanGpuUploadCpuMs','p95GpuUploadCpuMs',
-    'peakGpuUploadBytesPerSample','forcedGpuUploadDrainDelta','peakUsedHeapBytes',
-    'workerModeConfirmed','pageErrors'
+    ['mode', 'mode'], ['repeat', 'repeat'], ['seed', 'settings.seed'],
+    ['renderDistance', 'settings.renderDistance'], ['simulationDistance', 'settings.simulationDistance'],
+    ['userAgent', 'environment.userAgent'], ['hardwareConcurrency', 'environment.hardwareConcurrency'],
+    ['deviceMemoryGb', 'environment.deviceMemoryGb'], ['webglRenderer', 'environment.renderer'],
+    ['timeToWorldTerrainReadyMs', 'timeToWorldTerrainReadyMs'],
+    ['stationaryMedianFps', 'stationary.medianFps'],
+    ['stationaryOnePercentLowFps', 'stationary.onePercentLowFps'],
+    ['stationaryP95FrameMs', 'stationary.p95FrameMs'], ['stationaryP99FrameMs', 'stationary.p99FrameMs'],
+    ['stationaryFramesOver33ms', 'stationary.framesOver33ms'],
+    ['stationaryFramesOver50ms', 'stationary.framesOver50ms'],
+    ['movementMedianFps', 'movement.medianFps'],
+    ['movementOnePercentLowFps', 'movement.onePercentLowFps'],
+    ['movementP95FrameMs', 'movement.p95FrameMs'], ['movementP99FrameMs', 'movement.p99FrameMs'],
+    ['movementFramesOver33ms', 'movement.framesOver33ms'],
+    ['movementFramesOver50ms', 'movement.framesOver50ms'],
+    ['peakPendingGpuUploadBytes', 'workerTelemetry.peakPendingGpuUploadBytes'],
+    ['meanGpuUploadCpuMs', 'workerTelemetry.meanGpuUploadCpuMs'],
+    ['p95GpuUploadCpuMs', 'workerTelemetry.p95GpuUploadCpuMs'],
+    ['peakGpuUploadBytesPerSample', 'workerTelemetry.peakGpuUploadBytesPerSample'],
+    ['forcedGpuUploadDrainDelta', 'workerTelemetry.forcedGpuUploadDrainDelta'],
+    ['peakUsedHeapBytes', 'workerTelemetry.peakUsedHeapBytes'],
+    ['workerModeConfirmed', 'modeCheck.confirmed'], ['pageErrorCount', 'pageErrors.length']
   ];
   const csvValue = value => {
     const text = value === null || value === undefined ? '' : String(value);
     return /[",\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
   };
-  const get = (r, key) => key.split('.').reduce((v, k) => v == null ? undefined : v[k], r);
-  return [columns.join(','), ...rows.filter(r => !r.failed).map(r => columns.map(k => csvValue(get(r, k))).join(','))].join('\n') + '\n';
+  const get = (row, key) => key.split('.').reduce((value, part) =>
+    value == null ? undefined : value[part], row);
+  return [
+    columns.map(([header]) => header).join(','),
+    ...rows.filter(row => !row.failed).map(row =>
+      columns.map(([, key]) => csvValue(get(row, key))).join(','))
+  ].join('\n') + '\n';
 }
 
 async function getFrameSamples(page) {
