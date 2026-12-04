@@ -89,6 +89,46 @@ jobs:
                               print(f"{n+1:5}: {lines[n]}")
           PY
 
+      - name: Inspect mesh-install lifetime, CPU upload backend, and bridge telemetry
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          project=Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project")
+          specs={
+            "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java":[(384,470),(942,1075),(1280,1335)],
+            "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.java":[(1,280)],
+            "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java":[(1,330)],
+            "game/src/main/java/com/mojang/blaze3d/systems/CommandEncoder.java":[(1,200)],
+            "game/src/main/java/com/mojang/blaze3d/opengl/GlCommandEncoder.java":[(1,240)],
+          }
+          for rel,ranges in specs.items():
+            p=project/rel
+            if not p.exists():
+              print(f"\nMISSING {rel}")
+              continue
+            lines=p.read_text(errors="replace").splitlines()
+            print(f"\n========== {rel} ({len(lines)} lines) ==========")
+            for start,end in ranges:
+              if start>len(lines): continue
+              print(f"@@ {start}-{min(end,len(lines))}")
+              for n in range(start,min(end,len(lines))+1):
+                print(f"{n:5}: {lines[n-1]}")
+          print("\n========== ALL GPU TELEMETRY BRIDGE IMPLEMENTATIONS ==========")
+          for p in project.rglob("*"):
+            if not p.is_file() or p.suffix.lower() not in {".java",".js",".mjs",".ts"}: continue
+            try: lines=p.read_text(errors="replace").splitlines()
+            except OSError: continue
+            hits=[i for i,line in enumerate(lines) if re.search(r"reportGpuUploadStats",line)]
+            if hits:
+              print(f"\n--- {p.relative_to(project)} ---")
+              for i in hits:
+                lo,hi=max(0,i-8),min(len(lines),i+16)
+                for n in range(lo,hi): print(f"{n+1:5}: {lines[n]}")
+          PY
+
       - name: Extract exact upload loop, staging-full path, and EEP references
         shell: bash
         run: |
