@@ -90,18 +90,31 @@ async function dragAcrossSlots(page, startIndex, targetIndices, button = 'left')
   await sleep(600);
 }
 
+async function focusGame(page) {
+  const metrics = await canvasMetrics(page);
+  await page.mouse.click(metrics.left + metrics.width / 2, metrics.top + metrics.height / 2);
+  await sleep(180);
+  return await page.evaluate(() => ({
+    activeElement: document.activeElement?.tagName || null,
+    pointerLocked: !!document.pointerLockElement,
+    canvasFocused: document.activeElement?.tagName === 'CANVAS'
+  }));
+}
+
 async function command(page, value) {
+  await focusGame(page);
   await page.keyboard.press('t');
   await page.keyboard.type(value, { delay: 1 });
   await page.keyboard.press('Enter');
-  await sleep(900);
+  await sleep(700);
 }
 
 async function ensureInventory(page) {
   let state = await readState(page);
   if (state && state.menu === 'InventoryMenu') return state;
+  await focusGame(page);
   await page.keyboard.press('e');
-  return await waitForProbe(page, s => s.menu === 'InventoryMenu', 'player inventory screen');
+  return await waitForProbe(page, s => s.menu === 'InventoryMenu', 'player inventory screen', 12000);
 }
 
 async function closeMenu(page) {
@@ -192,6 +205,11 @@ async function run() {
   console.log('[gameplay] Chromium', browser.version());
   console.log('[gameplay] Loading normal generated Survival world with inventory probe enabled');
   await page.addInitScript(() => {
+    window.__qaKeyEvents = [];
+    document.addEventListener('keydown', event => {
+      window.__qaKeyEvents.push({ key: event.key, code: event.code, at: performance.now() });
+      if (window.__qaKeyEvents.length > 100) window.__qaKeyEvents.shift();
+    }, true);
     window.__eaglerAutoTest = 'sp-inventory';
     window.__eaglerInventoryProbe = true;
     window.__eaglerPerfProbe = true;
@@ -210,11 +228,16 @@ async function run() {
   await sleep(3000);
   assert(true, 'normal generated world joined and terrain became ready');
 
+  const initialFocus = await focusGame(page);
   const survivalProbe = await page.evaluate(() => ({
     worldReady: window.__eaglerWorldReady === true,
     terrainReady: window.__eaglerTerrainReady === true,
     gameReady: window.__eaglerGameReady === true,
-    settings: window.__eaglerAutotestSettings
+    settings: window.__eaglerAutotestSettings,
+    initialFocus,
+    pointerLocked: !!document.pointerLockElement,
+    activeElement: document.activeElement?.tagName || null,
+    keyEvents: window.__qaKeyEvents
   }));
   assert(survivalProbe.settings && survivalProbe.settings.renderDistance === 8,
     'QA world is explicitly set to eight render-distance chunks', survivalProbe.settings);
