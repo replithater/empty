@@ -196,7 +196,9 @@ async function run() {
   await page.addInitScript(() => {
     window.__eaglerAutoTest = 'sp-inventory';
     window.__eaglerInventoryProbe = true;
+    window.__eaglerPerfProbe = true;
     window.__eaglerInventoryState = null;
+    window.__eaglerAutotestSettings = null;
     window.__eaglerBlockPlacementEvents = [];
     window.__eaglerLastBlockPlacement = null;
   });
@@ -211,8 +213,13 @@ async function run() {
   const survivalProbe = await page.evaluate(() => ({
     worldReady: window.__eaglerWorldReady === true,
     terrainReady: window.__eaglerTerrainReady === true,
-    gameReady: window.__eaglerGameReady === true
+    gameReady: window.__eaglerGameReady === true,
+    settings: window.__eaglerAutotestSettings
   }));
+  assert(survivalProbe.settings && survivalProbe.settings.renderDistance === 8,
+    'QA world is explicitly set to eight render-distance chunks', survivalProbe.settings);
+  assert(survivalProbe.settings.seed === '20261204',
+    'QA world uses the fixed benchmark seed', survivalProbe.settings);
   fs.writeFileSync(path.join(screenshotsDir, 'initial-world.json'), JSON.stringify(survivalProbe, null, 2));
 
   // A. Right-click takes ceil(n/2); right-click into an empty slot inserts one.
