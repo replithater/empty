@@ -154,6 +154,14 @@ jobs:
             --workers 12 \
             2>&1 | tee qualification-logs/audio-input-preparation.log
 
+      - name: Check browser gameplay and FPS harness syntax
+        run: |
+          set -euo pipefail
+          node --check ci/v37-gameplay-inventory.mjs
+          node --check ci/v37-fps-eight-chunk-ab.mjs
+          python3 -m py_compile ci/apply_v38_gameplay_probe.py
+          echo "Gameplay and FPS harness syntax checks passed."
+
       - name: Build V37 standalone HTML using handoff script
         shell: bash
         run: |
@@ -222,6 +230,21 @@ jobs:
             node "$GITHUB_WORKSPACE/ci/v37-gameplay-inventory.mjs" \
             2>&1 | tee gameplay-results/gameplay-inventory.log
 
+      - name: Run repeatable eight-chunk mesh-worker FPS A/B
+        continue-on-error: true
+        timeout-minutes: 55
+        env:
+          V37_HTML: handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37.html
+          V37_BENCH_OUT: gameplay-results/fps-eight-chunk-ab.json
+          V37_BENCH_REPEATS: "3"
+          V37_BENCH_WARMUP_MS: "60000"
+          V37_BENCH_STATIONARY_MS: "45000"
+          V37_BENCH_MOVEMENT_MS: "60000"
+        run: |
+          set -euo pipefail
+          node ci/v37-fps-eight-chunk-ab.mjs \
+            2>&1 | tee gameplay-results/fps-eight-chunk-ab.log
+
       - name: Record artifact hashes and qualification boundary
         if: success()
         run: |
@@ -248,11 +271,13 @@ jobs:
             echo "V38 progressive upload overlay: ci/apply_v38_progressive_uploads.py"
             echo "V38 gameplay probe overlay: ci/apply_v38_gameplay_probe.py (active only in sp-inventory browser QA)"
             echo "Gameplay browser test: ci/v37-gameplay-inventory.mjs"
+            echo "FPS A/B harness: ci/v37-fps-eight-chunk-ab.mjs (nomesh, one worker, two workers, adaptive; 3 repeats)"
             cat "$GITHUB_WORKSPACE/qualification-logs/build-status.txt"
             echo "Official audio asset-index SHA-1: 49da57a9512de46382d2fe4b68af047fea7a16f9"
             cat "$GITHUB_WORKSPACE/qualification-logs/official-audio-inputs.json"
             echo "Gameplay/browser qualification: inventory, crafting, and placement assertions run by ci/v37-gameplay-inventory.mjs"
-            echo "FPS improvement: NOT CLAIMED; eight-chunk FPS A/B still required on target device"
+            echo "FPS A/B: compare runner-only measurements from gameplay-results/fps-eight-chunk-ab.json"
+            echo "FPS hardware claim: NOT MADE; GitHub Actions uses SwiftShader, target-device GPU testing remains required"
           } > qualification-logs/build-metadata.txt
 
       - name: Upload V37 build and qualification logs
