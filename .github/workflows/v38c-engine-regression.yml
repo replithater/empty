@@ -6,6 +6,11 @@ on:
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
+  pull_request:
+    branches: ["engine/chunk-result-install-fairness"]
+    paths:
+      - "ci/apply_v38_progressive_uploads.py"
+      - ".github/workflows/v38c-engine-regression.yml"
   workflow_dispatch:
 
 permissions:
