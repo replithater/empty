@@ -122,6 +122,9 @@ jobs:
           git apply --directory="$PROJECT_REL" "$IMPORT_PATCH"
           git apply --check --directory="$PROJECT_REL" "$AUDIO_PATCH"
           git apply --directory="$PROJECT_REL" "$AUDIO_PATCH"
+          # V38 progressive chunk uploads: retain staging handles and the previous mesh
+          # across frames while a large replacement is copied in bounded slices.
+          python3 "$GITHUB_WORKSPACE/ci/apply_v38_progressive_uploads.py"
           grep -Fq 'import net.minecraft.client.renderer.block.BlockModelLighter;' "$SOURCE_FILE"
           if grep -Fq 'import net.minecraft.client.renderer.block.ModelBlockLighter;' "$SOURCE_FILE"; then
             echo "::error::The invalid ModelBlockLighter import remains after patch application."
@@ -180,6 +183,7 @@ jobs:
             echo "Build script: BUILD/build-standalone.sh"
             echo "CI compiler patch: ci/patches/v37-fix-mesh-worker-block-model-lighter-import.patch"
             echo "CI audio-packaging patch: ci/patches/v37-add-audio-epk-tasks.patch"
+            echo "V38 progressive upload overlay: ci/apply_v38_progressive_uploads.py"
             echo "Official audio asset-index SHA-1: 49da57a9512de46382d2fe4b68af047fea7a16f9"
             cat "$GITHUB_WORKSPACE/qualification-logs/official-audio-inputs.json"
             echo "Gameplay/browser qualification: NOT PERFORMED BY THIS WORKFLOW"
