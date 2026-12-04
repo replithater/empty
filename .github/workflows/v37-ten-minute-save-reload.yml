@@ -56,8 +56,10 @@ jobs:
       - name: Cache Playwright Chromium
         uses: actions/cache@v4
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('.github/workflows/v37-ten-minute-save-reload.yml') }}
+          path: |
+            ~/.cache/ms-playwright
+            ~/.npm
+          key: playwright-chromium-npm-${{ runner.os }}-${{ hashFiles('.github/workflows/v37-ten-minute-save-reload.yml') }}
 
       - name: Install Playwright Chromium
         run: |
@@ -110,7 +112,7 @@ jobs:
             const failedRequests = [];
             const takeEvidenceScreenshot = async path => {
               try {
-                await page.screenshot({ path, timeout: 20000 });
+                await page.screenshot({ path, timeout: 10000 });
                 console.log('[stability] Evidence screenshot captured:', path);
               } catch (error) {
                 console.log('[stability] Evidence screenshot unavailable:', path, String(error));
@@ -120,7 +122,7 @@ jobs:
             // The game UI is rendered into WebGL. Detect actual menu transitions
             // using pixel signatures rather than fixed sleep durations.
             const readScreenSignature = async () => {
-              const png = await page.screenshot({ type: 'png', timeout: 60000 });
+              const png = await page.screenshot({ type: 'png', timeout: 10000 });
               return await page.evaluate(async encoded => {
                 const image = new Image();
                 image.src = 'data:image/png;base64,' + encoded;
@@ -186,18 +188,16 @@ jobs:
                 await page.keyboard.press('Escape');
                 await page.waitForTimeout(1200);
               }
-              await takeEvidenceScreenshot('stability-results/' + label + '-pause-menu-before-save.png');
               await page.evaluate(() => { window.__eaglerAutoTest = null; });
               await page.mouse.click(720, 513);
               console.log('[stability] ' + label + ': clicked Pause -> Save and Quit to Title.');
-              await waitForScreen(label + ' title', isTitleScreen, 120000);
+              await waitForScreen(label + ' title', isTitleScreen, 90000);
               await page.evaluate(() => {
                 window.__eaglerWorldReady = false;
                 window.__eaglerTerrainReady = false;
               });
-              await takeEvidenceScreenshot('stability-results/' + label + '-title-after-save-quit.png');
               await page.mouse.click(720, 400);
-              await waitForScreen(label + ' world selection', isWorldSelectionScreen, 180000);
+              await waitForScreen(label + ' world selection', isWorldSelectionScreen, 120000);
               await takeEvidenceScreenshot('stability-results/' + label + '-world-select.png');
               await page.mouse.click(720, 205);
               await page.waitForTimeout(500);
@@ -206,11 +206,11 @@ jobs:
               try {
                 await page.waitForFunction(
                   () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
-                  null, { timeout: 240000 }
+                  null, { timeout: 180000 }
                 );
               } catch (error) {
                 await takeEvidenceScreenshot('stability-results/' + label + '-reload-timeout.png');
-                throw new Error(label + ': saved world did not become terrain-ready within 240 seconds: ' + String(error));
+                throw new Error(label + ': saved world did not become terrain-ready within 180 seconds: ' + String(error));
               }
               await page.waitForTimeout(5000);
               const state = await page.evaluate(async () => {
@@ -231,7 +231,9 @@ jobs:
                   databases, logs
                 };
               });
-              await takeEvidenceScreenshot('stability-results/' + label + '-after-save-reload.png');
+              if (label === 'final') {
+                await takeEvidenceScreenshot('stability-results/v37-after-final-save-reload.png');
+              }
               if (!state.worldReady || !state.terrainReady || state.shellError || state.crash) {
                 throw new Error(label + ': reloaded world state is not healthy: ' + JSON.stringify({
                   worldReady: state.worldReady, terrainReady: state.terrainReady,
@@ -258,7 +260,7 @@ jobs:
 
             await page.waitForFunction(
               () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
-              null, { timeout: 600000 }
+              null, { timeout: 240000 }
             );
             console.log('[stability] Initial world and terrain ready.');
 
@@ -316,17 +318,27 @@ jobs:
               const used = Date.now() - t0;
               if (used < cycleMs) await sleep(cycleMs - used);
 
-              const sample = await page.evaluate(() => ({
-                ready: window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
-                shellError: window.__err || null,
-                crash: !!document.querySelector('._eaglercraftX_crash_element'),
-                logs: Array.isArray(window.__log) ? window.__log.slice(-20) : []
-              }));
-              if (sample.logs.some(line => deathPattern.test(String(line)))) {
-                deathDuringMovement = true;
-              }
-              telemetry.push({ cycle: i + 1, elapsedMs: Date.now() - t0, ...sample });
-              console.log('[stability] cycle', i + 1, '/', cycles, JSON.stringify(sample));
+              const sample = await page.evaluate(() => {
+                const logs = Array.isArray(window.__log) ? window.__log.slice(-40) : [];
+                const deathRe = /\\[CHAT\\].*\\b(?:drowned|was slain|was shot|was killed|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\\b/i;
+                return {
+                  ready: window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
+                  shellError: window.__err || null,
+                  crash: !!document.querySelector('._eaglercraftX_crash_element'),
+                  deathEvents: logs.filter(line => deathRe.test(String(line))).slice(-3)
+                };
+              });
+              if (sample.deathEvents.length) deathDuringMovement = true;
+              const cycleRecord = {
+                cycle: i + 1,
+                elapsedMs: Date.now() - t0,
+                ready: sample.ready,
+                shellError: sample.shellError,
+                crash: sample.crash,
+                deathEvents: sample.deathEvents
+              };
+              telemetry.push(cycleRecord);
+              console.log('[stability] cycle', i + 1, '/', cycles, JSON.stringify(cycleRecord));
               if (!sample.ready || sample.shellError || sample.crash) {
                 throw new Error('World lost readiness or crashed during 10-minute movement run at cycle ' + (i + 1));
               }
@@ -405,7 +417,6 @@ jobs:
               if (!respawnedAndPaused) {
                 throw new Error('Could not keep the player alive long enough to open the pause menu');
               }
-              await takeEvidenceScreenshot('stability-results/v37-after-respawn.png');
             }
 
             // Death recovery already opened the pause menu; otherwise open it here.
