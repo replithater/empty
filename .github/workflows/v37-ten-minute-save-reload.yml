@@ -24,7 +24,7 @@ jobs:
     name: Play 10 minutes, save/quit, then reload the normal world
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'v37-handoff-intake'))
     env:
       GH_TOKEN: ${{ github.token }}
 

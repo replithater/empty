@@ -24,7 +24,7 @@ jobs:
     name: Verify inline EPK loading and game-ready state
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'v37-handoff-intake'))
     env:
       GH_TOKEN: ${{ github.token }}
 
