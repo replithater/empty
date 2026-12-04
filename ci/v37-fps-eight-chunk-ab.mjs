@@ -12,6 +12,7 @@ const STATIONARY_MS = Number(process.env.V37_BENCH_STATIONARY_MS || 45000);
 const MOVEMENT_MS = Number(process.env.V37_BENCH_MOVEMENT_MS || 60000);
 const REPEATS = Number(process.env.V37_BENCH_REPEATS || 3);
 const OUT = process.env.V37_BENCH_OUT || 'gameplay-results/fps-eight-chunk-ab.json';
+const CSV_OUT = process.env.V37_BENCH_CSV_OUT || OUT.replace(/\\.json$/i, '.csv');
 const BASE_URL = process.env.V37_URL || ('http://127.0.0.1:4173/' + path.basename(html));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -228,11 +229,13 @@ async function runOne(browser, mode, repeat) {
   });
   console.log('[fps] START', JSON.stringify({ mode, repeat, url }));
   const startedAt = new Date().toISOString();
+  const bootStartedAtMs = Date.now();
   await page.goto(url, { waitUntil: 'load', timeout: 180000 });
   await page.waitForFunction(
     () => window.__eaglerWorldReady === true && window.__eaglerTerrainReady === true,
     null, { timeout: 240000 }
   );
+  const timeToWorldTerrainReadyMs = Date.now() - bootStartedAtMs;
   await wait(5000);
 
   const settings = await page.evaluate(() => window.__eaglerAutotestSettings || null);
@@ -244,6 +247,7 @@ async function runOne(browser, mode, repeat) {
   await command(page, '/tp @s 0 140 0 0 0');
   await page.mouse.click(720, 450, { button: 'left' }).catch(() => {});
   await startFrameProbe(page);
+  await startWorkerTelemetry(page);
 
   // Identical warm-up before either measurement phase.
   await wait(WARMUP_MS);
@@ -275,6 +279,8 @@ async function runOne(browser, mode, repeat) {
   await page.keyboard.up('w').catch(() => {});
   await page.keyboard.up('Space').catch(() => {});
   const movementFrames = await getFrameSamples(page);
+  const workerSamples = await stopAndReadWorkerTelemetry(page);
+  const workerTelemetry = summarizeWorkerTelemetry(workerSamples);
 
   const final = await getEnvironment(page);
   const pool = final.workerPool || {};
@@ -303,10 +309,27 @@ async function runOne(browser, mode, repeat) {
     endedAt: new Date().toISOString(),
     durationsMs: { warmup: WARMUP_MS, stationary: STATIONARY_MS, movement: MOVEMENT_MS },
     settings,
+    seed: settings.seed,
+    renderDistance: settings.renderDistance,
+    simulationDistance: settings.simulationDistance,
+    timeToWorldTerrainReadyMs,
     stationary: summarize(stationaryFrames),
     movement: summarize(movementFrames),
     environment: final,
-    pageErrors,
+    userAgent: final.userAgent,
+    hardwareConcurrency: final.hardwareConcurrency,
+    deviceMemoryGb: final.deviceMemoryGb,
+    webglRenderer: final.renderer,
+    workerTelemetry,
+    peakPendingGpuUploadBytes: workerTelemetry.peakPendingGpuUploadBytes,
+    meanGpuUploadCpuMs: workerTelemetry.meanGpuUploadCpuMs,
+    p95GpuUploadCpuMs: workerTelemetry.p95GpuUploadCpuMs,
+    peakGpuUploadBytesPerSample: workerTelemetry.peakGpuUploadBytesPerSample,
+    forcedGpuUploadDrainDelta: workerTelemetry.forcedGpuUploadDrainDelta,
+    peakUsedHeapBytes: workerTelemetry.peakUsedHeapBytes,
+    workerModeConfirmed: modeCheck.confirmed,
+    pageErrors: pageErrors.length,
+    pageErrorDetails: pageErrors,
     workerLogs: gameLogs
   };
   console.log('[fps] RESULT', JSON.stringify({
@@ -319,6 +342,7 @@ async function runOne(browser, mode, repeat) {
 
 async function main() {
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
+  fs.mkdirSync(path.dirname(CSV_OUT), { recursive: true });
   const browser = await chromium.launch({
     headless: true,
     args: [
@@ -333,14 +357,17 @@ async function main() {
   const browserVersion = browser.version();
   const modes = ['nomesh', 'meshworkers=1', 'meshworkers=2', 'adaptive'];
   const runs = [];
-  const save = () => fs.writeFileSync(OUT, JSON.stringify({
+  const save = () => {
+    fs.writeFileSync(OUT, JSON.stringify({
     title: 'V37 eight-chunk mesh-worker A/B',
     generatedAt: new Date().toISOString(),
     browserVersion,
     configuration: { warmupMs: WARMUP_MS, stationaryMs: STATIONARY_MS, movementMs: MOVEMENT_MS, repeats: REPEATS },
     disclaimer: 'CI headless Chromium uses SwiftShader/software rendering; results compare this runner only and are not a substitute for measurements on the target device GPU.',
     runs
-  }, null, 2));
+    }, null, 2));
+    fs.writeFileSync(CSV_OUT, toCsv(runs));
+  };
 
   // Write after each mode so a later launch/terrain timeout cannot erase completed measurements.
   save();
@@ -367,7 +394,7 @@ async function main() {
   await browser.close();
   const failures = runs.filter(run => run.failed ||
     (run.modeCheck && run.modeCheck.confirmed === false));
-  console.log('[fps] COMPLETE', OUT, 'runs=' + runs.length,
+  console.log('[fps] COMPLETE', OUT, CSV_OUT, 'runs=' + runs.length,
     'failed-or-unconfirmed=' + failures.length);
   if (failures.length) process.exitCode = 1;
 }
