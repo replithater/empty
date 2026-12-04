@@ -19,8 +19,12 @@ if [[ -n "$requested_run_id" ]]; then
   actual_path="$(jq -r '.path // ""' <<<"$run_json")"
   branch="$(jq -r '.head_branch // ""' <<<"$run_json")"
   conclusion="$(jq -r '.conclusion // ""' <<<"$run_json")"
-  if [[ "$actual_path" != "$workflow_path" || "$branch" != "main" || "$conclusion" != "success" ]]; then
-    echo "::error::Run $requested_run_id must be a successful main-branch run of $workflow_path (got path=$actual_path branch=$branch conclusion=$conclusion)." >&2
+  branch_ok=false
+  case "$branch" in
+    main|v37-handoff-intake) branch_ok=true ;;
+  esac
+  if [[ "$actual_path" != "$workflow_path" || "$branch_ok" != "true" || "$conclusion" != "success" ]]; then
+    echo "::error::Run $requested_run_id must be a successful main-branch or v37-handoff-intake run of $workflow_path (got path=$actual_path branch=$branch conclusion=$conclusion)." >&2
     exit 1
   fi
   printf '%s\n' "$requested_run_id"

@@ -4,7 +4,6 @@ on:
   workflow_run:
     workflows: ["V37 artifact verification"]
     types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       source_run_id:
@@ -75,6 +74,7 @@ jobs:
 
       - name: Set up cached Playwright Chromium
         uses: ./.github/actions/setup-playwright
+
       - name: Serve the patched standalone HTML
         run: |
           set -euo pipefail

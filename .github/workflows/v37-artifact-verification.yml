@@ -4,7 +4,6 @@ on:
   workflow_run:
     workflows: ["V37 qualification"]
     types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       source_run_id:
