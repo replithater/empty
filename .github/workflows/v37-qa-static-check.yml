@@ -1,0 +1,59 @@
+name: V37 gameplay and FPS harness static checks
+
+on:
+  push:
+    branches: [fps-inventory-qa]
+    paths:
+      - "ci/**"
+      - ".github/workflows/v37-qa-static-check.yml"
+  pull_request:
+    paths:
+      - "ci/**"
+      - ".github/workflows/v37-qa-static-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: Check QA harness syntax and coverage markers
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check JavaScript syntax
+        run: |
+          set -euo pipefail
+          node --check ci/v37-gameplay-inventory.mjs
+          node --check ci/v37-fps-eight-chunk-ab.mjs
+
+      - name: Check Python overlay syntax
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/apply_v38_gameplay_probe.py
+
+      - name: Verify required gameplay and benchmark cases remain present
+        run: |
+          set -euo pipefail
+          grep -Fq "right-click takes half of an even stack" ci/v37-gameplay-inventory.mjs
+          grep -Fq "rounded-up half of an odd stack" ci/v37-gameplay-inventory.mjs
+          grep -Fq "left drag splits a 9-stack evenly" ci/v37-gameplay-inventory.mjs
+          grep -Fq "right-button drag places one item in each" ci/v37-gameplay-inventory.mjs
+          grep -Fq "double-click PICKUP_ALL" ci/v37-gameplay-inventory.mjs
+          grep -Fq "number-key hotbar swaps" ci/v37-gameplay-inventory.mjs
+          grep -Fq "minecraft:crafting_table" ci/v37-gameplay-inventory.mjs
+          grep -Fq "minecraft:chest" ci/v37-gameplay-inventory.mjs
+          grep -Fq "minecraft:furnace" ci/v37-gameplay-inventory.mjs
+          grep -Fq "remainingItemCount === 7" ci/v37-gameplay-inventory.mjs
+          grep -Fq "meshworkers=1" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "meshworkers=2" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "'nomesh'" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "'adaptive'" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "renderDistance !== 8" ci/v37-fps-eight-chunk-ab.mjs
+          echo "V37 gameplay/FPS coverage markers PASS"
