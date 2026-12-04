@@ -163,8 +163,17 @@ staging = replace_once(
 )
 staging = replace_once(
     staging,
-    "   protected abstract int copyAlignment();",
-    "   protected abstract int copyAlignment();\\n\\n   /** Optional bounded overflow arena for CPU-write staging backends. */\\n   protected BufferHandle tryAppendOverflow(final ByteBuffer buffer, final int storedSize) { return null; }\\n\\n   protected void copyOverflowTo(final CommandEncoder encoder, final GpuBuffer dstBuffer, final long dstOffset,\\n         final ByteBuffer overflowBuffer, final long sourceOffset, final long copySize) {\\n      throw new UnsupportedOperationException(\\\"This staging backend does not support overflow storage\\\");\\n   }\\n\\n   protected void releaseOverflowHandle() { }",
+    '''   protected abstract int copyAlignment();
+
+   /** Optional bounded overflow arena for CPU-write staging backends. */
+   protected BufferHandle tryAppendOverflow(final ByteBuffer buffer, final int storedSize) { return null; }
+
+   protected void copyOverflowTo(final CommandEncoder encoder, final GpuBuffer dstBuffer, final long dstOffset,
+         final ByteBuffer overflowBuffer, final long sourceOffset, final long copySize) {
+      throw new UnsupportedOperationException("This staging backend does not support overflow storage");
+   }
+
+   protected void releaseOverflowHandle() { }''',
     "StagingBuffer overflow hooks",
 )
 staging = replace_once(
