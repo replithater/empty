@@ -6,6 +6,11 @@ on:
     paths:
       - ".github/workflows/v37-qualification.yml"
       - "ci/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/v37-qualification.yml"
+      - "ci/**"
   release:
     types: [published]
   workflow_dispatch:
@@ -19,7 +24,7 @@ concurrency:
 
 jobs:
   qualify:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v37-handoff-intake'
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v37-handoff-intake'
     name: Verify V37 source and build standalone HTML
     runs-on: ubuntu-24.04
     timeout-minutes: 360
