@@ -241,6 +241,64 @@ jobs:
                 print(f"{n:5}: {lines[n-1]}")
           PY
 
+      - name: Inspect test hooks, inventory render geometry, crafting and block use
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root=Path("handoff/V37-26.2-Handoff-20261202")
+          project=root/"SOURCE/project"
+          specs={
+            "game/src/main/java/net/minecraft/client/gui/screens/inventory/AbstractContainerScreen.java":[(1,150),(280,485)],
+            "game/src/main/java/net/minecraft/world/inventory/AbstractContainerMenu.java":[(300,570)],
+            "game/src/main/java/net/minecraft/world/inventory/CraftingMenu.java":[(1,175)],
+            "game/src/main/java/net/minecraft/world/inventory/InventoryMenu.java":[(1,175)],
+            "game/src/main/java/net/minecraft/client/multiplayer/MultiPlayerGameMode.java":[(180,390)],
+            "game/src/main/java/net/minecraft/world/item/BlockItem.java":[(35,170)],
+            "game/src/main/java/net/minecraft/client/gui/screens/worldselection/WorldCreationUiState.java":[(1,240)],
+            "platform/src/main/java/net/lax1dude/eaglercraft/v1_8/internal/PlatformBootSignal.java":[(1,100)],
+            "platform-teavm/src/main/java/net/lax1dude/eaglercraft/v1_8/internal/PlatformBootSignal.java":[(1,120)],
+          }
+          for rel,ranges in specs.items():
+            p=project/rel
+            print(f"\\n========== {rel} ==========")
+            if not p.exists():
+              print("MISSING")
+              continue
+            lines=p.read_text(errors="replace").splitlines()
+            for start,end in ranges:
+              if start>len(lines): continue
+              print(f"@@ lines {start}-{min(end,len(lines))}")
+              for n in range(start,min(end,len(lines))+1):
+                print(f"{n:5}: {lines[n-1]}")
+          print("\\n========== UI STATE SETTERS / GAME MODE / COMMANDS ==========")
+          for rel in [
+            "game/src/main/java/net/minecraft/client/gui/screens/worldselection/WorldCreationUiState.java",
+            "game/src/main/java/net/minecraft/client/gui/screens/worldselection/CreateWorldScreen.java",
+            "game/src/main/java/net/minecraft/client/Minecraft.java",
+          ]:
+            p=project/rel
+            if not p.exists(): continue
+            lines=p.read_text(errors="replace").splitlines()
+            hits=[i for i,line in enumerate(lines) if re.search(r"setAllowCommands|setGameMode|setPlayerAbilities|setGameType|sendChat|handleChat|gameMode",line,re.I)]
+            print(f"--- {rel} ---")
+            for i in hits[:40]:
+              lo,hi=max(0,i-2),min(len(lines),i+5)
+              for n in range(lo,hi): print(f"{n+1:5}: {lines[n]}")
+          print("\\n========== STANDALONE SIZE LIMIT SOURCES ==========")
+          for p in sorted((root/"BUILD").rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".sh",".py",".md"}: continue
+            try: lines=p.read_text(errors="replace").splitlines()
+            except OSError: continue
+            hits=[i for i,line in enumerate(lines) if re.search(r"76.?MB|76.?\*|MAX.*SIZE|SIZE.*LIMIT|target.*size|lean standalone exceeded",line,re.I)]
+            if hits:
+              print(f"--- {p.relative_to(root)} ---")
+              for i in hits:
+                for n in range(max(0,i-4),min(len(lines),i+6)): print(f"{n+1:5}: {lines[n]}")
+          PY
+
       - name: Extract exact upload loop, staging-full path, and EEP references
         shell: bash
         run: |
