@@ -233,7 +233,7 @@ jobs:
               let respawnedAndPaused = false;
               for (let attempt = 1; attempt <= 3; attempt++) {
                 const deathsBefore = await page.evaluate(() => {
-                  const re = /\\[CHAT\\].*\\b(?:drowned|was slain|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\\b/i;
+                  const re = /\[CHAT\].*\b(?:drowned|was slain|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\b/i;
                   return Array.isArray(window.__log) ? window.__log.filter(line => re.test(String(line))).length : 0;
                 });
                 // The Respawn action is the upper death-screen button. Escape is
@@ -244,7 +244,7 @@ jobs:
                 await page.keyboard.press('Escape');
                 await page.waitForTimeout(500);
                 const afterRespawn = await page.evaluate(() => {
-                  const re = /\\[CHAT\\].*\\b(?:drowned|was slain|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\\b/i;
+                  const re = /\[CHAT\].*\b(?:drowned|was slain|was blown up|fell from|fell out of the world|hit the ground too hard|went up in flames|burned to death|starved to death|suffocated|blew up)\b/i;
                   const logs = Array.isArray(window.__log) ? window.__log : [];
                   return {
                     worldReady: window.__eaglerWorldReady === true,
