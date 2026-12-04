@@ -86,10 +86,10 @@ web = replace_once(
 \t@JSBody(params = { "seed", "renderDistance", "simulationDistance" }, script = "try { if (globalThis.__eaglerInventoryProbe === true) { globalThis.__eaglerAutotestSettings = { seed: seed, renderDistance: renderDistance, simulationDistance: simulationDistance }; } } catch(e) {}")
 \tpublic static native void reportAutotestSettings(String seed, int renderDistance, int simulationDistance);
 
-\t@JSBody(params = { "blockId", "x", "y", "z", "remainingItemCount" }, script = "try { if (globalThis.__eaglerInventoryProbe === true) { var event = { blockId: blockId, x: x, y: y, z: z, remainingItemCount: remainingItemCount, at: Date.now() }; globalThis.__eaglerLastBlockPlacement = event; if (!Array.isArray(globalThis.__eaglerBlockPlacementEvents)) globalThis.__eaglerBlockPlacementEvents = []; globalThis.__eaglerBlockPlacementEvents.push(event); if (globalThis.__eaglerBlockPlacementEvents.length > 100) globalThis.__eaglerBlockPlacementEvents.shift(); } } catch(e) {}")
 \t@JSBody(params = { "blockId", "x", "y", "z" }, script = "try { if (globalThis.__eaglerInventoryProbe === true) { var event = { blockId: blockId, x: x, y: y, z: z, at: Date.now() }; globalThis.__eaglerLastBlockBreak = event; if (!Array.isArray(globalThis.__eaglerBlockBreakEvents)) globalThis.__eaglerBlockBreakEvents = []; globalThis.__eaglerBlockBreakEvents.push(event); if (globalThis.__eaglerBlockBreakEvents.length > 100) globalThis.__eaglerBlockBreakEvents.shift(); } } catch(e) {}")
 \tpublic static native void reportAutotestBlockBreak(String blockId, int x, int y, int z);
 
+\t@JSBody(params = { "blockId", "x", "y", "z", "remainingItemCount" }, script = "try { if (globalThis.__eaglerInventoryProbe === true) { var event = { blockId: blockId, x: x, y: y, z: z, remainingItemCount: remainingItemCount, at: Date.now() }; globalThis.__eaglerLastBlockPlacement = event; if (!Array.isArray(globalThis.__eaglerBlockPlacementEvents)) globalThis.__eaglerBlockPlacementEvents = []; globalThis.__eaglerBlockPlacementEvents.push(event); if (globalThis.__eaglerBlockPlacementEvents.length > 100) globalThis.__eaglerBlockPlacementEvents.shift(); } } catch(e) {}")
 \tpublic static native void reportAutotestBlockPlacement(String blockId, int x, int y, int z, int remainingItemCount);''',
     "TeaVM inventory and block-placement bridge methods",
 )
@@ -292,6 +292,10 @@ assert "reportAutotestSettings" in create_world
 assert "reportAutotestBlockPlacement" in block_item
 assert "reportAutotestBlockBreak" in server_game_mode
 assert "block.playerDestroy(this.level, this.player, pos, adjustedState, blockEntity, destroyedWith);" in server_game_mode
+web_break = web_platform.index("reportAutotestBlockBreak(String blockId")
+web_placement = web_platform.index("reportAutotestBlockPlacement(String blockId")
+assert web_platform.rfind("@JSBody", 0, web_break) > web_platform.rfind("reportAutotestSettings(String", 0, web_break)
+assert web_platform.rfind("@JSBody", 0, web_placement) > web_break
 print("V38 gameplay inventory/mining/block probe source guards PASS")
 '''
 write(guards_rel, guards)
