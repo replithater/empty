@@ -292,8 +292,8 @@ assert "reportAutotestSettings" in create_world
 assert "reportAutotestBlockPlacement" in block_item
 assert "reportAutotestBlockBreak" in server_game_mode
 assert "block.playerDestroy(this.level, this.player, pos, adjustedState, blockEntity, destroyedWith);" in server_game_mode
-print("V38 gameplay inventory/block probe source guards PASS")
+print("V38 gameplay inventory/mining/block probe source guards PASS")
 '''
 write(guards_rel, guards)
 
-print("V38 gameplay inventory and block-placement probes applied.")
+print("V38 gameplay inventory, server-confirmed mining, and block-placement probes applied.")
