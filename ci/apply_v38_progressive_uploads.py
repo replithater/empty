@@ -406,6 +406,18 @@ write(staging_rel, staging)
 # 3. Replace whole-allocation uploads with persistent, budgeted upload cursors.
 uber_rel = "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
 uber = read(uber_rel)
+
+# Maintain a per-arena round-robin cursor independent of hash-map iteration order.
+staged_map_fields = list(re.finditer(
+    r"(?m)^[ \t]*private final [^\n]*stagedAllocations[^\n]*;$", uber
+))
+if len(staged_map_fields) != 1:
+    raise SystemExit(f"expected one stagedAllocations field, found {len(staged_map_fields)}")
+staged_fields_end = staged_map_fields[0].end()
+uber = uber[:staged_fields_end] + """
+   private final java.util.ArrayDeque<T> stagedAllocationOrder = new java.util.ArrayDeque<>();
+   private final java.util.HashSet<T> stagedAllocationOrderSet = new java.util.HashSet<>();""" + uber[staged_fields_end:]
+
 old_add = '''   public <U extends T> boolean addAllocation(final U allocationKey, final UberGpuBuffer.UploadCallback<U> callback, final ByteBuffer buffer) {
       StagingBuffer.BufferHandle handle = this.stagingBuffer.tryAppend(buffer);
       if (handle == null) {
@@ -431,6 +443,7 @@ new_add = '''   public <U extends T> boolean addAllocation(final U allocationKey
       UberGpuBuffer.StagedAllocationEntry<? extends T> oldEntry =
          (UberGpuBuffer.StagedAllocationEntry<? extends T>)this.stagedAllocations.put(allocationKey, entry);
       this.skippedStagedAllocations.remove(allocationKey);
+      this.enqueueStagedAllocation(allocationKey);
       if (oldEntry != null) {
          this.releasePendingAllocation(oldEntry);
          oldEntry.close();
@@ -460,19 +473,25 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
       int copyAlignment = this.stagingBuffer.copyAlignment();
 
       try (Zone var22 = Profiler.get().zone("uploadStagedAllocations")) {
-         ObjectIterator<Entry<T, UberGpuBuffer.StagedAllocationEntry<? extends T>>> iterator =
-            this.stagedAllocations.entrySet().iterator();
+         int entriesVisitedThisTurn = 0;
+         int maxEntriesToVisitThisTurn = this.stagedAllocationOrder.size();
 
-         while (iterator.hasNext() && uploadsThisTurn < maxUploadsThisTurn) {
-            Entry<T, UberGpuBuffer.StagedAllocationEntry<? extends T>> entry = iterator.next();
-            T key = entry.getKey();
+         while (!this.stagedAllocationOrder.isEmpty()
+               && entriesVisitedThisTurn < maxEntriesToVisitThisTurn
+               && uploadsThisTurn < maxUploadsThisTurn) {
+            T key = this.stagedAllocationOrder.removeFirst();
+            this.stagedAllocationOrderSet.remove(key);
+            ++entriesVisitedThisTurn;
+            UberGpuBuffer.StagedAllocationEntry<? extends T> staged = this.stagedAllocations.get(key);
+            if (staged == null) {
+               continue;
+            }
             boolean skipped = this.skippedStagedAllocations.contains(key);
-            UberGpuBuffer.StagedAllocationEntry<? extends T> staged = entry.getValue();
             long allocationSize = staged.buffer.size();
 
             // Cancellation drains staging ownership without spending the frame's GPU-copy budget.
             if (skipped) {
-               iterator.remove();
+               this.stagedAllocations.remove(key);
                this.skippedStagedAllocations.remove(key);
                this.releasePendingAllocation(staged);
                staged.close();
@@ -481,7 +500,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
 
             // Empty meshes still complete their replacement without issuing an invalid zero-byte copy.
             if (allocationSize == 0L) {
-               iterator.remove();
+               this.stagedAllocations.remove(key);
                this.freeAllocation(key);
                try {
                   runCallbackUnchecked(key, staged);
@@ -498,6 +517,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
             }
             if (copyBytes <= 0L || !budget.canUpload(copyBytes)) {
                staged.deferredFrames++;
+               this.enqueueStagedAllocation(key);
                continue;
             }
 
@@ -529,6 +549,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
                }
                if (allocation == null) {
                   staged.deferredFrames++;
+                  this.enqueueStagedAllocation(key);
                   continue;
                }
                staged.pendingAllocation = allocation;
@@ -544,7 +565,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
             uploadsThisTurn++;
 
             if (staged.uploadedBytes == allocationSize) {
-               iterator.remove();
+               this.stagedAllocations.remove(key);
                staged.pendingAllocation = null;
                this.freeAllocation(key);
                this.allocationMap.put(key, pending);
@@ -556,6 +577,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
                }
             } else {
                staged.deferredFrames++;
+               this.enqueueStagedAllocation(key);
             }
          }
       }
@@ -563,6 +585,8 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
       // Do not release completely-free heaps while staged replacements remain deferred.
       if (this.stagedAllocations.isEmpty()) {
          this.skippedStagedAllocations.clear();
+         this.stagedAllocationOrder.clear();
+         this.stagedAllocationOrderSet.clear();
          return this.releaseCompletelyFreeHeaps() || newHeapCreatedOrDestroyed;
       }
       return newHeapCreatedOrDestroyed;
@@ -572,7 +596,13 @@ uber = uber[:method_start] + progressive_method + uber[method_end:]
 
 # Add the pending-allocation release helper beside the existing allocation lookup API.
 lookup_anchor = '''   public TlsfAllocator.@Nullable Allocation getAllocation(final T allocationKey) {'''
-release_helper = '''   private void releasePendingAllocation(final UberGpuBuffer.StagedAllocationEntry<?> staged) {
+release_helper = '''   private void enqueueStagedAllocation(final T key) {
+      if (this.stagedAllocationOrderSet.add(key)) {
+         this.stagedAllocationOrder.addLast(key);
+      }
+   }
+
+   private void releasePendingAllocation(final UberGpuBuffer.StagedAllocationEntry<?> staged) {
       TlsfAllocator.Allocation allocation = staged.pendingAllocation;
       if (allocation == null) {
          return;
@@ -661,6 +691,8 @@ new_close = '''   @Override
       }
       this.stagedAllocations.clear();
       this.skippedStagedAllocations.clear();
+      this.stagedAllocationOrder.clear();
+      this.stagedAllocationOrderSet.clear();
       this.allocationMap.clear();
       this.allocatedBytes = 0L;
 
@@ -1066,8 +1098,44 @@ public final class ProgressiveUploadTest {
       check(staging.liveHandles() == 0, "cancelled staging handle is released");
       check(callbacks.size() == beforeCancelCallbacks, "cancelled upload does not fire callback");
 
+      // Two large meshes in the same arena must both receive a slice within two turns.
+      // A fixed-start map iterator repeatedly services the same first entry and fails this test.
+      StagingBuffer roundRobinStaging = new StagingBuffer();
+      UberGpuBuffer<String> roundRobinArena =
+         new UberGpuBuffer<>("round-robin", 1, 16 * 1024 * 1024, 1, roundRobinStaging);
+      List<String> roundRobinCallbacks = new ArrayList<>();
+      check(roundRobinArena.addAllocation("mesh-A", roundRobinCallbacks::add, bytes(2 * 1024 * 1024)),
+         "stage first round-robin mesh");
+      check(roundRobinArena.addAllocation("mesh-B", roundRobinCallbacks::add, bytes(2 * 1024 * 1024)),
+         "stage second round-robin mesh");
+
+      for (int turn = 1; turn <= 2; ++turn) {
+         GpuUploadBudget turnBudget = new GpuUploadBudget(1024 * 1024, 1);
+         try (StagingBuffer.Uploader uploader = roundRobinStaging.startUploading()) {
+            roundRobinArena.uploadStagedAllocations(device, uploader, turnBudget, 1);
+         }
+         check(turnBudget.uploadedAllocations() == 1, "one mesh slice is copied per round-robin turn");
+         check(roundRobinArena.eaglerPartialUploadCount() == turn,
+            "each turn advances a different staged mesh before either consumes the whole arena budget");
+      }
+
+      // Finish the remaining slices and assert both replacements complete exactly once.
+      for (int turn = 0; turn < 2; ++turn) {
+         GpuUploadBudget turnBudget = new GpuUploadBudget(1024 * 1024, 1);
+         try (StagingBuffer.Uploader uploader = roundRobinStaging.startUploading()) {
+            roundRobinArena.uploadStagedAllocations(device, uploader, turnBudget, 1);
+         }
+      }
+      check(roundRobinArena.eaglerStagedAllocationCount() == 0,
+         "round-robin arena drains both staged meshes");
+      check(roundRobinCallbacks.size() == 2, "both round-robin mesh callbacks fire once");
+      check(roundRobinArena.getAllocation("mesh-A") != null
+         && roundRobinArena.getAllocation("mesh-B") != null,
+         "both round-robin mesh replacements become live");
+
       System.out.println("ProgressiveUploadTest PASS copies=" + staging.copies()
-         + " copiedBytes=" + staging.copiedBytes());
+         + " copiedBytes=" + staging.copiedBytes()
+         + " perArenaRoundRobin=true");
    }
 }
 '''
@@ -1121,8 +1189,11 @@ assert "this.gpuUploadArenaCursor" in dispatcher, "rotating upload-lane start mu
 assert "WorkerResultInstallPolicy" in dispatcher, "bounded priority result installation policy missing"
 assert "DEFAULT_MAX_PRIORITY_BURST" in dispatcher, "bounded urgent install burst missing"
 assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset on dispose missing"
-print("V38 progressive upload and V38-B result fairness source guards PASS")
+assert "stagedAllocationOrder" in uber, "per-arena staged-upload round-robin queue missing"
+assert "enqueueStagedAllocation(key)" in uber, "deferred staged meshes must rotate to the queue tail"
+assert "entriesVisitedThisTurn" in uber, "staged-upload work must be bounded per turn"
+print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
 
-print("V38 progressive GPU uploads and bounded worker-result fairness applied.")
+print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
