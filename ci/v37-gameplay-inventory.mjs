@@ -398,27 +398,57 @@ async function run() {
   // F. Number-key swaps exchange a hotbar slot with the hovered inventory slot.
   await closeMenu(page);
   await command(page, '/clear @s');
+  await command(page, '/give @s minecraft:apple 1');
   await command(page, '/give @s minecraft:stone 1');
   await command(page, '/give @s minecraft:dirt 1');
   state = await ensureInventory(page);
-  const stoneSource = findSlot(state, 'minecraft:stone', 9, 35);
-  const dirtSource = findSlot(state, 'minecraft:dirt', 9, 35);
-  if (!stoneSource || !dirtSource) throw new Error('Stone and dirt must be in main inventory for hotbar swap test');
-  const stoneSourceIndex = stoneSource.index;
-  const dirtSourceIndex = dirtSource.index;
-  await moveToSlot(page, stoneSourceIndex);
+  let appleSource = findSlot(state, 'minecraft:apple', 9, 44);
+  let stoneSource = findSlot(state, 'minecraft:stone', 9, 44);
+  let dirtSource = findSlot(state, 'minecraft:dirt', 9, 44);
+  if (!appleSource || !stoneSource || !dirtSource) throw new Error('Apple, stone, and dirt are required for the hotbar swap test');
+
+  // Put a distinct apple in hotbar slot 1 and move the swap candidates to main inventory.
+  if (appleSource.index !== 36) {
+    await slot(page, appleSource.index, 'left');
+    await slot(page, 36, 'left');
+    state = await waitForProbe(page, s => s.carried.count === 0 &&
+      s.slots.find(x => x.index === 36).id === 'minecraft:apple',
+      'place apple into hotbar slot one');
+  }
+  stoneSource = findSlot(state, 'minecraft:stone', 9, 44);
+  dirtSource = findSlot(state, 'minecraft:dirt', 9, 44);
+  if (!stoneSource || !dirtSource) throw new Error('Stone and dirt disappeared while preparing hotbar swap test');
+  const stoneMainTarget = findEmptySlot(state, 9, 35, [stoneSource.index, dirtSource.index]);
+  if (!stoneMainTarget) throw new Error('No empty main-inventory slot for stone');
+  await slot(page, stoneSource.index, 'left');
+  await slot(page, stoneMainTarget.index, 'left');
+  state = await waitForProbe(page, s => s.carried.count === 0 &&
+    s.slots.find(x => x.index === stoneMainTarget.index).id === 'minecraft:stone',
+    'move stone into main inventory');
+  dirtSource = findSlot(state, 'minecraft:dirt', 9, 44);
+  const dirtMainTarget = findEmptySlot(state, 9, 35, [stoneMainTarget.index, dirtSource.index]);
+  if (!dirtSource || !dirtMainTarget) throw new Error('No empty main-inventory slot for dirt');
+  await slot(page, dirtSource.index, 'left');
+  await slot(page, dirtMainTarget.index, 'left');
+  state = await waitForProbe(page, s => s.carried.count === 0 &&
+    s.slots.find(x => x.index === dirtMainTarget.index).id === 'minecraft:dirt',
+    'move dirt into main inventory');
+
+  await moveToSlot(page, stoneMainTarget.index);
   await page.keyboard.press('1');
-  state = await waitForProbe(page, s => s.slots.find(x => x.index === 36).id === 'minecraft:stone',
-    'number-key moves stone into hotbar slot one');
-  assert(true, 'number-key 1 moves the hovered item into hotbar slot one');
-  await moveToSlot(page, dirtSourceIndex);
+  state = await waitForProbe(page, s => s.slots.find(x => x.index === 36).id === 'minecraft:stone' &&
+    s.slots.find(x => x.index === stoneMainTarget.index).id === 'minecraft:apple',
+    'number-key swaps stone with apple in hotbar slot one');
+  assert(true, 'number-key 1 swaps a hovered inventory item with the hotbar item');
+  await moveToSlot(page, dirtMainTarget.index);
   await page.keyboard.press('1');
   state = await waitForProbe(page, s => s.slots.find(x => x.index === 36).id === 'minecraft:dirt' &&
-    s.slots.find(x => x.index === dirtSourceIndex).id === 'minecraft:stone',
-    'number-key swaps hotbar and hovered inventory slots');
-  assert(true, 'number-key 1 swaps the prior hotbar item back into the hovered inventory slot');
-  assert(itemTotal(state, 'minecraft:stone') === 1 && itemTotal(state, 'minecraft:dirt') === 1,
-    'number-key hotbar swaps conserve both items');
+    s.slots.find(x => x.index === dirtMainTarget.index).id === 'minecraft:stone',
+    'number-key swaps dirt with the current hotbar item');
+  assert(true, 'a second number-key swap returns the prior hotbar item to the hovered slot');
+  assert(itemTotal(state, 'minecraft:stone') === 1 && itemTotal(state, 'minecraft:dirt') === 1 &&
+    itemTotal(state, 'minecraft:apple') === 1,
+    'number-key hotbar swaps conserve all three item stacks');
 
   // G. Two-by-two player crafting: four planks -> one crafting table; take output by click.
 
