@@ -59,8 +59,8 @@ web_rel = "platform-teavm/src/main/java/net/lax1dude/eaglercraft/v1_8/internal/P
 web = read(web_rel)
 web = replace_once(
     web,
-    "@JSBody(params = {}, script = \\"return globalThis.__eaglerAutoTest === 'sp';\\")",
-    "@JSBody(params = {}, script = \\"return globalThis.__eaglerAutoTest === 'sp' || globalThis.__eaglerAutoTest === 'sp-inventory';\\")",
+    """@JSBody(params = {}, script = "return globalThis.__eaglerAutoTest === 'sp';")""",
+    """@JSBody(params = {}, script = "return globalThis.__eaglerAutoTest === 'sp' || globalThis.__eaglerAutoTest === 'sp-inventory';")""",
     "TeaVM singleplayer autotest mode",
 )
 web = replace_once(
