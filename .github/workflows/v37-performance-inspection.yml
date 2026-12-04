@@ -34,6 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 ci/apply_v38_progressive_uploads.py
+          python3 ci/apply_v38_gameplay_probe.py
           PROJECT="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202/SOURCE/project"
           cd "$PROJECT"
           bash tools/v37-gpu-upload-budget-tests/run-tests.sh
