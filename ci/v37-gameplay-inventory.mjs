@@ -111,6 +111,7 @@ async function closeMenu(page) {
   if (state && state.menu) {
     await page.keyboard.press('Escape');
     await sleep(350);
+    await page.evaluate(() => { window.__eaglerInventoryState = null; });
   }
 }
 
@@ -302,25 +303,30 @@ async function run() {
   await command(page, '/clear @s');
   await command(page, '/give @s minecraft:gravel 12');
   state = await ensureInventory(page);
-  source = findSlot(state, 'minecraft:gravel', 9, 35);
-  if (!source) throw new Error('Gravel stack was not granted into main inventory');
+  source = findSlot(state, 'minecraft:gravel', 9, 45);
+  if (!source) throw new Error('Gravel stack was not granted');
+  const shiftSourceIndex = source.index;
+  const shiftDestinationRange = shiftSourceIndex >= 36 ? [9, 35] : [36, 44];
   await page.keyboard.down('Shift');
   await slot(page, source.index, 'left');
   await page.keyboard.up('Shift');
   state = await waitItemState(page, 'minecraft:gravel', 12,
-    s => s.slots.some(x => x.index >= 36 && x.index <= 44 && x.id === 'minecraft:gravel' && x.count === 12),
-    'shift-click moves stack to hotbar');
-  assert(true, 'Shift-click quick-moves a full stack from main inventory into the hotbar');
+    s => s.slots.some(x => x.index >= shiftDestinationRange[0] &&
+      x.index <= shiftDestinationRange[1] && x.id === 'minecraft:gravel' && x.count === 12),
+    'shift-click quick-moves stack between main inventory and hotbar');
+  assert(true, 'Shift-click quick-moves a full stack between the main inventory and hotbar');
 
-  const hotbarGravel = state.slots.find(x => x.index >= 36 && x.index <= 44 &&
-    x.id === 'minecraft:gravel' && x.count === 12);
+  const movedGravel = state.slots.find(x => x.index >= shiftDestinationRange[0] &&
+    x.index <= shiftDestinationRange[1] && x.id === 'minecraft:gravel' && x.count === 12);
+  const reverseRange = movedGravel.index >= 36 ? [9, 35] : [36, 44];
   await page.keyboard.down('Shift');
-  await slot(page, hotbarGravel.index, 'left');
+  await slot(page, movedGravel.index, 'left');
   await page.keyboard.up('Shift');
   state = await waitItemState(page, 'minecraft:gravel', 12,
-    s => s.slots.some(x => x.index >= 9 && x.index <= 35 && x.id === 'minecraft:gravel' && x.count === 12),
-    'shift-click moves stack back to main inventory');
-  assert(true, 'Shift-click quick-moves a hotbar stack back into the main inventory');
+    s => s.slots.some(x => x.index >= reverseRange[0] &&
+      x.index <= reverseRange[1] && x.id === 'minecraft:gravel' && x.count === 12),
+    'shift-click moves stack back across inventory regions');
+  assert(true, 'Shift-click quick-moves the same stack back to its original inventory region');
 
   // E. Two-by-two player crafting: four planks -> one crafting table; take output by click.
   await closeMenu(page);
@@ -427,11 +433,14 @@ async function run() {
   state = await ensureInventory(page);
   source = findSlot(state, 'minecraft:oak_planks', 9, 45);
   if (!source) throw new Error('Eight oak planks not granted for block placement test');
+  const plankHotbarTarget = state.slots.find(x => x.index >= 36 && x.index <= 44 &&
+    x.active && x.count === 0 && x.index !== source.index);
+  if (!plankHotbarTarget) throw new Error('No empty hotbar slot for the eight-plank placement test');
   await slot(page, source.index, 'left');
-  await slot(page, 36, 'left');
+  await slot(page, plankHotbarTarget.index, 'left');
   state = await waitForProbe(page, s => s.carried.count === 0 &&
-    s.slots.find(x => x.index === 36).id === 'minecraft:oak_planks' &&
-    s.slots.find(x => x.index === 36).count === 8,
+    s.slots.find(x => x.index === plankHotbarTarget.index).id === 'minecraft:oak_planks' &&
+    s.slots.find(x => x.index === plankHotbarTarget.index).count === 8,
     'move eight planks to hotbar');
   await closeMenu(page);
   await command(page, '/setblock ~ ~ ~-3 minecraft:stone');
