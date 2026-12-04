@@ -587,35 +587,84 @@ new_oversize_test = '''      GpuUploadBudget oversized = new GpuUploadBudget(102
 budget_test = replace_once(budget_test, old_oversize_test, new_oversize_test, "strict oversized budget test")
 write(budget_test_rel, budget_test)
 
-# The old full-mesh test now observes partial progress in the remaining frame budget.
+# Replace the V37 whole-mesh fixture with strict-budget incremental expectations.
 actual_test_rel = "tools/v37-gpu-upload-budget-tests/ActualUberGpuBufferTest.java"
-actual_test = read(actual_test_rel)
-actual_test = replace_once(
-    actual_test,
-    'check(arena.eaglerStagedAllocationCount()==2,"two staged entries retained for later frame");',
-    'check(arena.eaglerStagedAllocationCount()==3,"partially uploaded and deferred entries retained for later frame");',
-    "update staged-entry count for partial progress",
-)
-actual_test = replace_once(
-    actual_test,
-    'check(staging.liveHandles()==2,"deferred staging handles stay alive");',
-    'check(staging.liveHandles()==3,"partial and deferred staging handles stay alive");',
-    "update handle count for partial progress",
-)
-actual_test = replace_once(
-    actual_test,
-    '''   check(arena.eaglerStagedAllocationCount()==0,"second frame drains deferred entries");
-   check(staging.liveHandles()==0,"all staging handles closed after drain");
-   check(uploaded.size()==4,"each completed allocation callback fires exactly once");''',
-    '''   check(arena.eaglerStagedAllocationCount()==1,"copy-operation cap defers the final small entry");
-   check(staging.liveHandles()==1,"the final deferred staging handle remains alive");
-   GpuUploadBudget frame3 = new GpuUploadBudget(5L*1024*1024,2);
-   try(StagingBuffer.Uploader uploader=staging.startUploading()) { arena.uploadStagedAllocations(device,uploader,frame3); }
-   check(arena.eaglerStagedAllocationCount()==0,"third frame drains the final deferred entry");
-   check(staging.liveHandles()==0,"all staging handles close after completion");
-   check(uploaded.size()==4,"each completed allocation callback fires exactly once");''',
-    "update second-frame copy-budget expectation",
-)
+actual_test = r'''import com.mojang.blaze3d.vertex.*;
+import com.mojang.blaze3d.systems.GpuDevice;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class ActualUberGpuBufferTest {
+   static void check(boolean condition, String message) {
+      if (!condition) throw new AssertionError(message);
+   }
+   static ByteBuffer bytes(int n) { return ByteBuffer.allocate(n); }
+
+   public static void main(String[] args) {
+      StagingBuffer staging = new StagingBuffer();
+      UberGpuBuffer<String> arena = new UberGpuBuffer<>("test", 1, 16*1024*1024, 1, staging);
+      GpuDevice device = new GpuDevice();
+      List<String> uploaded = new ArrayList<>();
+      check(arena.addAllocation("A", uploaded::add, bytes(4*1024*1024)), "stage A");
+      check(arena.addAllocation("B", uploaded::add, bytes(3*1024*1024)), "stage B");
+      check(arena.addAllocation("C", uploaded::add, bytes(1*1024*1024)), "stage C");
+      check(arena.addAllocation("D", uploaded::add, bytes(1*1024*1024)), "stage D");
+
+      GpuUploadBudget frame1 = new GpuUploadBudget(5L*1024*1024, 2);
+      try (StagingBuffer.Uploader uploader=staging.startUploading()) {
+         arena.uploadStagedAllocations(device,uploader,frame1);
+      }
+      check(frame1.uploadedBytes()==5L*1024*1024, "first frame stays inside byte budget");
+      check(frame1.uploadedAllocations()==2, "first frame stays inside copy-count budget");
+      check(arena.eaglerStagedAllocationCount()==3, "partial and deferred source records remain queued");
+      check(staging.liveHandles()==3, "all deferred sources retain their staging handles");
+
+      GpuUploadBudget frame2 = new GpuUploadBudget(5L*1024*1024, 2);
+      try (StagingBuffer.Uploader uploader=staging.startUploading()) {
+         arena.uploadStagedAllocations(device,uploader,frame2);
+      }
+      check(arena.eaglerStagedAllocationCount()==1, "copy-count cap defers the final small mesh");
+      check(staging.liveHandles()==1, "final deferred staging handle remains live");
+
+      GpuUploadBudget frame3 = new GpuUploadBudget(5L*1024*1024, 2);
+      try (StagingBuffer.Uploader uploader=staging.startUploading()) {
+         arena.uploadStagedAllocations(device,uploader,frame3);
+      }
+      check(arena.eaglerStagedAllocationCount()==0, "third frame drains the last staged mesh");
+      check(staging.liveHandles()==0, "completed staging handles are released");
+      check(uploaded.size()==4, "each live allocation callback fires exactly once");
+
+      int callbacksBeforeCancel = uploaded.size();
+      check(arena.addAllocation("cancel", uploaded::add, bytes(1024*1024)), "stage cancelled entry");
+      arena.removeAllocation("cancel");
+      try (StagingBuffer.Uploader uploader=staging.startUploading()) {
+         arena.uploadStagedAllocations(device,uploader,new GpuUploadBudget(0,1));
+      }
+      check(arena.eaglerStagedAllocationCount()==0, "cancelled entry is reclaimed without upload budget");
+      check(staging.liveHandles()==0, "cancelled handle is released");
+      check(uploaded.size()==callbacksBeforeCancel, "cancelled entry callback is not invoked");
+
+      StagingBuffer fairStaging = new StagingBuffer();
+      UberGpuBuffer<String> busy = new UberGpuBuffer<>("busy",1,16*1024*1024,1,fairStaging);
+      UberGpuBuffer<String> other = new UberGpuBuffer<>("other",1,16*1024*1024,1,fairStaging);
+      List<String> fairUploads = new ArrayList<>();
+      for (int i=0;i<4;i++) {
+         check(busy.addAllocation("busy"+i,fairUploads::add,bytes(1024)), "stage busy lane");
+         check(other.addAllocation("other"+i,fairUploads::add,bytes(1024)), "stage other lane");
+      }
+      GpuUploadBudget fairBudget = new GpuUploadBudget(1024*1024,8);
+      try (StagingBuffer.Uploader uploader=fairStaging.startUploading()) {
+         busy.uploadStagedAllocations(device,uploader,fairBudget,1);
+         other.uploadStagedAllocations(device,uploader,fairBudget,1);
+      }
+      check(fairUploads.size()==2, "one copy from each active arena");
+      check(fairUploads.get(0).startsWith("busy") && fairUploads.get(1).startsWith("other"),
+         "second arena receives service before the first arena drains");
+      System.out.println("ActualUberGpuBufferTest PASS strictBudget=true partialProgress=true");
+   }
+}
+'''
 write(actual_test_rel, actual_test)
 
 # A focused test compiles the actual UberGpuBuffer against a fake staging backend.
