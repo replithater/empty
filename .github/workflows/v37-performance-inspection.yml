@@ -28,48 +28,64 @@ jobs:
           echo "$ARCHIVE_SHA256  $RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" | sha256sum --check
           mkdir -p handoff
           unzip -q "$RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" -d handoff
-      - name: Inspect staged allocation lifetime and GPU copy APIs
+      - name: Extract V38 plan and upload lifecycle call sites
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
           import re
-
-          project = Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project")
-          rels = [
-              "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java",
-              "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.java",
-              "game/src/main/java/com/mojang/blaze3d/vertex/GpuUploadBudget.java",
-              "game/src/main/java/com/mojang/blaze3d/vertex/ByteBufferBuilder.java",
-              "game/src/main/java/com/mojang/blaze3d/vertex/BufferBuilder.java",
-          ]
-          for rel in rels:
-              p = project / rel
-              print(f"\n========== FULL SOURCE {rel} ({p.stat().st_size} bytes) ==========")
-              print(p.read_text(errors="replace"))
-
-          terms = re.compile(r"copyBufferToBuffer|copyToBuffer|copyBuffer|writeBuffer|copyFromBuffer|copyFromStaging", re.I)
-          for p in sorted((project / "game/src/main/java").rglob("*.java")):
-              try:
-                  lines = p.read_text(errors="replace").splitlines()
-              except OSError:
-                  continue
-              hits = [i for i,x in enumerate(lines) if terms.search(x)]
-              if hits:
-                  print(f"\n========== COPY API {p.relative_to(project)} ==========")
-                  for i in hits:
-                      lo, hi = max(0, i-5), min(len(lines), i+9)
-                      print(f"@@ lines {lo+1}-{hi}")
-                      for j in range(lo, hi):
-                          print(f"{j+1:5}: {lines[j]}")
-
-          print("\n========== EXISTING V37 UPLOAD TEST FILES ==========")
-          for p in sorted(project.rglob("*")):
-              if p.is_file() and re.search(r"(upload|staging|uber).*test|test.*(upload|staging|uber)", str(p), re.I):
-                  print(f"{p.relative_to(project)} ({p.stat().st_size} bytes)")
-          print("\n========== BUILD TOOLING AND TEST ENTRYPOINTS ==========")
-          for p in sorted(project.glob("tools/*")):
+          root = Path("handoff/V37-26.2-Handoff-20261202")
+          project = root / "SOURCE/project"
+          for rel in ["PLAN/V38-NEXT-PLAN.md", "PLAN/GAMEPLAY-AB-TEST.md",
+                      "PLAN/CURRENT-STATE.md", "V37-README.md"]:
+              p = root / rel
               if p.exists():
-                  print(p.relative_to(project))
+                  print(f"\n========== PLAN {rel} ==========")
+                  print(p.read_text(errors="replace"))
+
+          specs = [
+              ("game/src/main/java/net/minecraft/client/renderer/StagedVertexBuffer.java",
+               [r"addAllocation",r"upload",r"freeVertexData",r"vertexBufferSize",r"indexBufferSize"]),
+              ("game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java",
+               [r"uploadAllPendingUploads",r"uploadSectionLayer",r"forcedGpuUploadDrains",
+                r"addAllocation",r"stagingBuffer",r"tryAppend",r"hasStagedAllocations"]),
+              ("game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java",
+               [r"uploadPending",r"drain",r"force"]),
+              ("game/src/main/java/com/mojang/blaze3d/vertex/MappableRingBuffer.java",
+               [r"rotate",r"currentBuffer"]),
+              ("game/src/main/java/com/mojang/blaze3d/buffers/GpuBuffer.java",
+               [r"slice"]),
+              ("game/src/main/java/com/mojang/blaze3d/buffers/GpuBufferSlice.java",
+               [r"offset",r"length"]),
+              ("game/src/main/java/com/mojang/blaze3d/vulkan/VulkanCommandEncoder.java",
+               [r"copyToBuffer"]),
+              ("tools/v37-gpu-upload-budget-tests/GpuUploadBudgetTest.java", [r".*"]),
+          ]
+          for rel, names in specs:
+              p = project / rel
+              if not p.exists():
+                  print(f"\nMISSING {rel}")
+                  continue
+              lines = p.read_text(errors="replace").splitlines()
+              print(f"\n========== SOURCE {rel} ({len(lines)} lines) ==========")
+              emitted = set()
+              for pat in names:
+                  hits = [i for i,x in enumerate(lines) if re.search(pat,x,re.I)]
+                  for i in hits[:15]:
+                      lo, hi = max(0,i-14), min(len(lines),i+30)
+                      if any(j in emitted for j in range(lo,hi)):
+                          continue
+                      print(f"@@ lines {lo+1}-{hi}")
+                      for j in range(lo,hi):
+                          print(f"{j+1:5}: {lines[j]}")
+                          emitted.add(j)
+          print("\n========== V37 GPU TEST RUNNER ==========")
+          for rel in ["SOURCE/tools/v37-gpu-upload-budget-tests/run.sh",
+                      "SOURCE/tools/v37-gpu-upload-budget-tests/README.md",
+                      "SOURCE/BUILD/run-source-tests.sh"]:
+              p = root / rel
+              if p.exists():
+                  print(f"\n--- {rel} ---")
+                  print(p.read_text(errors="replace")[:30000])
           PY
