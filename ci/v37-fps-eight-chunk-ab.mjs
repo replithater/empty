@@ -12,6 +12,9 @@ const STATIONARY_MS = Number(process.env.V37_BENCH_STATIONARY_MS || 45000);
 const MOVEMENT_MS = Number(process.env.V37_BENCH_MOVEMENT_MS || 60000);
 const REPEATS = Number(process.env.V37_BENCH_REPEATS || 3);
 const HEADLESS = !['0', 'false', 'no'].includes(String(process.env.V37_BENCH_HEADLESS || '1').toLowerCase());
+const VIEWPORT_WIDTH = Number(process.env.V37_BENCH_VIEWPORT_WIDTH || 1440);
+const VIEWPORT_HEIGHT = Number(process.env.V37_BENCH_VIEWPORT_HEIGHT || 900);
+const DEVICE_SCALE_FACTOR = Number(process.env.V37_BENCH_DPR || 1);
 const OUT = process.env.V37_BENCH_OUT || 'gameplay-results/fps-eight-chunk-ab.json';
 const CSV_OUT = process.env.V37_BENCH_CSV_OUT || OUT.replace(/\.json$/i, '.csv');
 const BASE_URL = process.env.V37_URL || ('http://127.0.0.1:4173/' + path.basename(html));
@@ -260,7 +263,8 @@ async function runOneInContext(context, mode, repeat) {
 
   await command(page, '/gamemode creative');
   await command(page, '/tp @s 0 140 0 0 0');
-  await page.mouse.click(720, 450, { button: 'left' }).catch(() => {});
+  const center = await page.evaluate(() => ({ x: innerWidth / 2, y: innerHeight / 2 }));
+  await page.mouse.click(center.x, center.y, { button: 'left' }).catch(() => {});
   await startFrameProbe(page);
   await startWorkerTelemetry(page);
 
@@ -288,8 +292,8 @@ async function runOneInContext(context, mode, repeat) {
     await wait(Math.min(12000, MOVEMENT_MS - (Date.now() - segmentStart)));
     turn++;
     // The canvas remains focused; this repeatable pointer movement changes the view direction.
-    const x = 720 + ((turn % 2) ? 120 : -120);
-    await page.mouse.move(x, 450, { steps: 8 });
+    const x = center.x + ((turn % 2) ? 120 : -120);
+    await page.mouse.move(x, center.y, { steps: 8 });
   }
   await page.keyboard.up('w').catch(() => {});
   await page.keyboard.up('Space').catch(() => {});
@@ -356,8 +360,8 @@ async function runOneInContext(context, mode, repeat) {
 
 async function runOne(browser, mode, repeat) {
   const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
-    deviceScaleFactor: 1
+    viewport: { width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT },
+    deviceScaleFactor: DEVICE_SCALE_FACTOR
   });
   try {
     return await runOneInContext(context, mode, repeat);
@@ -386,7 +390,8 @@ async function main() {
     generatedAt: new Date().toISOString(),
     browserVersion,
     configuration: { warmupMs: WARMUP_MS, stationaryMs: STATIONARY_MS, movementMs: MOVEMENT_MS,
-      repeats: REPEATS, headless: HEADLESS,
+      repeats: REPEATS, headless: HEADLESS, viewportWidth: VIEWPORT_WIDTH,
+      viewportHeight: VIEWPORT_HEIGHT, deviceScaleFactor: DEVICE_SCALE_FACTOR,
       rendererMode: HEADLESS ? 'SwiftShader/software' : 'headed/browser-default-GPU' },
     disclaimer: HEADLESS
       ? 'Headless Chromium uses SwiftShader/software rendering; these results compare this runner only and are not target-GPU FPS claims.'
