@@ -365,7 +365,7 @@ async function main() {
   const browserArgs = HEADLESS
     ? ['--no-sandbox', '--enable-webgl', '--ignore-gpu-blocklist',
       '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']
-    : (process.env.V37_BENCH_ARGS ? process.env.V37_BENCH_ARGS.split(/\\s+/).filter(Boolean) : []);
+    : (process.env.V37_BENCH_ARGS ? process.env.V37_BENCH_ARGS.split(/\s+/).filter(Boolean) : []);
   const browser = await chromium.launch({
     headless: HEADLESS,
     args: browserArgs
