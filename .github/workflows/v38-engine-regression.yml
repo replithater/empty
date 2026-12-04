@@ -5,6 +5,8 @@ on:
     branches: [main, fps-inventory-qa]
     paths:
       - "ci/apply_v38_progressive_uploads.py"
+      - "ci/engine/**"
+      - "ci/test_v38_worker_result_policy.py"
       - ".github/workflows/v38-engine-regression.yml"
   workflow_dispatch:
 

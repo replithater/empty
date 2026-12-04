@@ -714,78 +714,8 @@ write(dispatcher_rel, dispatcher)
 # V38-B: bounded priority bursts for worker-result installation.
 # Urgent player edits still lead, but sustained edits cannot indefinitely defer
 # ordinary terrain meshes already waiting in the result queue.
-result_policy = r'''package net.minecraft.client.renderer.chunk;
-
-import java.util.ArrayDeque;
-import java.util.Iterator;
-
-/**
- * Bounds consecutive urgent mesh installs without delaying urgent work when no normal result
- * is waiting. The queue keeps its existing insertion order; this policy only chooses one
- * normal result after a bounded burst of priority results.
- */
-public final class WorkerResultInstallPolicy<T extends WorkerResultInstallPolicy.PriorityResult> {
-   public interface PriorityResult {
-      boolean isPriorityInstall();
-   }
-
-   public static final int DEFAULT_MAX_PRIORITY_BURST = 3;
-
-   private final int maxPriorityBurst;
-   private int consecutivePriorityResults;
-
-   public WorkerResultInstallPolicy(final int maxPriorityBurst) {
-      if (maxPriorityBurst < 1) {
-         throw new IllegalArgumentException("maxPriorityBurst must be at least one");
-      }
-      this.maxPriorityBurst = maxPriorityBurst;
-   }
-
-   public T poll(final ArrayDeque<T> queue) {
-      if (queue == null) {
-         throw new IllegalArgumentException("queue must not be null");
-      }
-      if (queue.isEmpty()) {
-         return null;
-      }
-
-      T selected = null;
-      if (this.consecutivePriorityResults >= this.maxPriorityBurst) {
-         Iterator<T> iterator = queue.iterator();
-         while (iterator.hasNext()) {
-            T candidate = iterator.next();
-            if (!candidate.isPriorityInstall()) {
-               iterator.remove();
-               selected = candidate;
-               break;
-            }
-         }
-      }
-
-      if (selected == null) {
-         selected = queue.pollFirst();
-      }
-      if (selected != null) {
-         if (selected.isPriorityInstall()) {
-            if (this.consecutivePriorityResults < this.maxPriorityBurst) {
-               ++this.consecutivePriorityResults;
-            }
-         } else {
-            this.consecutivePriorityResults = 0;
-         }
-      }
-      return selected;
-   }
-
-   public void reset() {
-      this.consecutivePriorityResults = 0;
-   }
-
-   public int consecutivePriorityResults() {
-      return this.consecutivePriorityResults;
-   }
-}
-'''
+engine_source_dir = Path(__file__).resolve().parent / "engine"
+result_policy = (engine_source_dir / "WorkerResultInstallPolicy.java").read_text()
 policy_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/WorkerResultInstallPolicy.java"
 write(policy_rel, result_policy)
 
@@ -886,81 +816,7 @@ write(dispatcher_rel, dispatcher)
 
 # Compile/run an isolated deterministic test against the exact policy class written above.
 policy_test_rel = "tools/v37-gpu-upload-budget-tests/MeshResultInstallPolicyTest.java"
-policy_test = r'''import java.util.ArrayDeque;
-import net.minecraft.client.renderer.chunk.WorkerResultInstallPolicy;
-
-public final class MeshResultInstallPolicyTest {
-   private static final class Result implements WorkerResultInstallPolicy.PriorityResult {
-      final String label;
-      final boolean priority;
-      final boolean error;
-
-      Result(String label, boolean priority, boolean error) {
-         this.label = label;
-         this.priority = priority;
-         this.error = error;
-      }
-
-      @Override
-      public boolean isPriorityInstall() {
-         return this.priority && !this.error;
-      }
-   }
-
-   private static void check(boolean condition, String message) {
-      if (!condition) throw new AssertionError(message);
-   }
-
-   public static void main(String[] args) {
-      WorkerResultInstallPolicy<Result> policy = new WorkerResultInstallPolicy<>(3);
-      ArrayDeque<Result> queue = new ArrayDeque<>();
-      // Normal results arrive FIFO; player-priority results are pushed to the head.
-      queue.addLast(new Result("normal-oldest", false, false));
-      queue.addLast(new Result("normal-newest", false, false));
-      queue.addFirst(new Result("priority-3", true, false));
-      queue.addFirst(new Result("priority-2", true, false));
-      queue.addFirst(new Result("priority-1", true, false));
-      queue.addFirst(new Result("priority-error", true, true));
-
-      check(policy.poll(queue).label.equals("priority-error"),
-         "cheap error result is not counted as a successful urgent install");
-      check(policy.consecutivePriorityResults() == 0, "error result does not consume priority burst");
-      check(policy.poll(queue).label.equals("priority-1"), "first urgent result remains first");
-      check(policy.poll(queue).label.equals("priority-2"), "second urgent result remains ahead");
-      check(policy.poll(queue).label.equals("priority-3"), "third urgent result remains ahead");
-      check(policy.consecutivePriorityResults() == 3, "priority burst is capped at configured limit");
-      check(policy.poll(queue).label.equals("normal-oldest"),
-         "oldest normal result gets a turn after three urgent installs");
-      check(policy.consecutivePriorityResults() == 0, "normal install resets the urgent streak");
-      check(policy.poll(queue).label.equals("normal-newest"),
-         "normal result insertion order is preserved");
-
-      // Urgent work must still drain if no normal result is available.
-      ArrayDeque<Result> urgentOnly = new ArrayDeque<>();
-      urgentOnly.addFirst(new Result("urgent-5", true, false));
-      urgentOnly.addFirst(new Result("urgent-4", true, false));
-      urgentOnly.addFirst(new Result("urgent-3", true, false));
-      urgentOnly.addFirst(new Result("urgent-2", true, false));
-      urgentOnly.addFirst(new Result("urgent-1", true, false));
-      for (int i = 1; i <= 5; ++i) {
-         check(policy.poll(urgentOnly).label.equals("urgent-" + i),
-            "priority work does not stall when normal queue is empty");
-      }
-      check(urgentOnly.isEmpty(), "urgent-only queue drains completely");
-
-      // If a normal result appears after a long priority-only interval, it is selected immediately.
-      urgentOnly.addFirst(new Result("urgent-latest", true, false));
-      urgentOnly.addLast(new Result("normal-arrived", false, false));
-      check(policy.poll(urgentOnly).label.equals("normal-arrived"),
-         "a queued normal result is serviced immediately after a saturated priority streak");
-      check(policy.poll(urgentOnly).label.equals("urgent-latest"),
-         "urgent work resumes after the normal fairness slot");
-      policy.reset();
-      check(policy.consecutivePriorityResults() == 0, "dispose/reset clears scheduler state");
-      System.out.println("MeshResultInstallPolicyTest PASS maxPriorityBurst=3 starvationBounded=true");
-   }
-}
-'''
+policy_test = (engine_source_dir / "WorkerResultInstallPolicyTest.java").read_text()
 write(policy_test_rel, policy_test)
 
 with tempfile.TemporaryDirectory(prefix="mesh-result-install-policy-") as temp_dir:
