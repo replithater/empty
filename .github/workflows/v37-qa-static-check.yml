@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           grep -Fq "right-click takes half of an even stack" ci/v37-gameplay-inventory.mjs
           grep -Fq "rounded-up half of an odd stack" ci/v37-gameplay-inventory.mjs
-          grep -Fq "left drag splits a 9-stack evenly" ci/v37-gameplay-inventory.mjs
+          grep -Fq "left-button drag splits a 9-stack evenly" ci/v37-gameplay-inventory.mjs
           grep -Fq "right-button drag places one item in each" ci/v37-gameplay-inventory.mjs
           grep -Fq "double-click PICKUP_ALL" ci/v37-gameplay-inventory.mjs
           grep -Fq "number-key hotbar swaps" ci/v37-gameplay-inventory.mjs
