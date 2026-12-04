@@ -1,11 +1,6 @@
 name: V37 gameplay and FPS harness static checks
 
 on:
-  push:
-    branches: [fps-inventory-qa]
-    paths:
-      - "ci/**"
-      - ".github/workflows/v37-qa-static-check.yml"
   pull_request:
     paths:
       - "ci/**"
