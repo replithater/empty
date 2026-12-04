@@ -300,6 +300,72 @@ jobs:
                 for n in range(max(0,i-4),min(len(lines),i+6)): print(f"{n+1:5}: {lines[n]}")
           PY
 
+      - name: Inspect render distance and mesh-worker mode controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          project=Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project")
+          roots=[project/"game/src/main/java",project/"platform-teavm/src/main/java"]
+          print("========== MESH WORKER POLICY SOURCES ==========")
+          policies=[]
+          for root in roots:
+            if root.exists():
+              policies.extend(root.rglob("MeshWorkerPolicy.java"))
+          for p in policies:
+            print(f"\\n--- {p.relative_to(project)} ({p.stat().st_size} bytes) ---")
+            print(p.read_text(errors="replace"))
+          print("\\n========== MESH WORKER CONSTRUCTOR / MODE SELECTION ==========")
+          pools=[]
+          for root in roots:
+            if root.exists(): pools.extend(root.rglob("MeshWorkerPool.java"))
+          for p in pools:
+            lines=p.read_text(errors="replace").splitlines()
+            print(f"\\n--- {p.relative_to(project)} ({len(lines)} lines) ---")
+            pats=re.compile(r"MeshWorkerPool\\(|explicitWorkerCount|initialWorkerTarget|poolSize|workerCeiling|nomesh|meshworkers|query|search|parse|profile|policyProfile|adaptive|create\(",re.I)
+            hits=[i for i,line in enumerate(lines) if pats.search(line)]
+            seen=set()
+            for i in hits:
+              lo,hi=max(0,i-5),min(len(lines),i+12)
+              if any(n in seen for n in range(lo,hi)): continue
+              print(f"@@ lines {lo+1}-{hi}")
+              for n in range(lo,hi): print(f"{n+1:5}: {lines[n]}")
+              seen.update(range(lo,hi))
+          print("\\n========== OPTIONS / RENDER DISTANCE SOURCES ==========")
+          options=[]
+          for root in roots:
+            if root.exists():
+              for p in root.rglob("*.java"):
+                if p.name in {"Options.java","VideoSettingsScreen.java","OptionsList.java","OptionInstance.java"}:
+                  options.append(p)
+          terms=re.compile(r"renderDistance|simulationDistance|graphicsMode|screenEffectScale|entityDistanceScaling|clouds|particles|setRenderDistance|render_distance",re.I)
+          for p in options:
+            lines=p.read_text(errors="replace").splitlines()
+            hits=[i for i,line in enumerate(lines) if terms.search(line)]
+            if not hits: continue
+            print(f"\\n--- {p.relative_to(project)} ({len(lines)} lines) ---")
+            seen=set()
+            for i in hits:
+              lo,hi=max(0,i-4),min(len(lines),i+8)
+              if any(n in seen for n in range(lo,hi)): continue
+              print(f"@@ lines {lo+1}-{hi}")
+              for n in range(lo,hi): print(f"{n+1:5}: {lines[n]}")
+              seen.update(range(lo,hi))
+          print("\\n========== PERF / WORKER TELEMETRY PUBLISHERS ==========")
+          for root in roots:
+            if not root.exists(): continue
+            for p in root.rglob("*.java"):
+              if p.name not in {"MeshWorkerPool.java","MeshWorkerRuntime.java"}: continue
+              lines=p.read_text(errors="replace").splitlines()
+              hits=[i for i,line in enumerate(lines) if re.search(r"publish.*Stats|reportFrameStats|reportGpuUploadStats|frameP95Ms|pendingGpuUploadBytes|desiredWorkers|adaptiveWorkers",line,re.I)]
+              print(f"\\n--- {p.relative_to(project)} ---")
+              for i in hits[:70]:
+                lo,hi=max(0,i-2),min(len(lines),i+7)
+                for n in range(lo,hi): print(f"{n+1:5}: {lines[n]}")
+          PY
+
       - name: Extract exact upload loop, staging-full path, and EEP references
         shell: bash
         run: |
