@@ -232,7 +232,7 @@ jobs:
 
       - name: Run repeatable eight-chunk mesh-worker FPS A/B
         continue-on-error: true
-        timeout-minutes: 55
+        timeout-minutes: 90
         env:
           V37_HTML: handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37.html
           V37_BENCH_OUT: gameplay-results/fps-eight-chunk-ab.json
