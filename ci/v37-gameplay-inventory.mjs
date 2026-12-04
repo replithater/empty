@@ -551,15 +551,16 @@ async function run() {
   state = await ensureInventory(page);
   source = findSlot(state, 'minecraft:oak_planks', 9, 45);
   if (!source) throw new Error('Eight oak planks not granted for block placement test');
-  const plankHotbarTarget = state.slots.find(x => x.index >= 36 && x.index <= 44 &&
-    x.active && x.count === 0 && x.index !== source.index);
-  if (!plankHotbarTarget) throw new Error('No empty hotbar slot for the eight-plank placement test');
-  await slot(page, source.index, 'left');
-  await slot(page, plankHotbarTarget.index, 'left');
+  if (source.index !== 36) {
+    const hotbarOne = state.slots.find(x => x.index === 36);
+    if (!hotbarOne || hotbarOne.count !== 0) throw new Error('Hotbar slot one must be empty after /clear');
+    await slot(page, source.index, 'left');
+    await slot(page, 36, 'left');
+  }
   state = await waitForProbe(page, s => s.carried.count === 0 &&
-    s.slots.find(x => x.index === plankHotbarTarget.index).id === 'minecraft:oak_planks' &&
-    s.slots.find(x => x.index === plankHotbarTarget.index).count === 8,
-    'move eight planks to hotbar');
+    s.slots.find(x => x.index === 36).id === 'minecraft:oak_planks' &&
+    s.slots.find(x => x.index === 36).count === 8,
+    'move eight planks into hotbar slot one');
   await closeMenu(page);
   await command(page, '/setblock ~ ~ ~-3 minecraft:stone');
   await command(page, '/tp @s ~ ~ ~ 180 20');
