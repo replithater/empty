@@ -37,6 +37,28 @@ jobs:
           ruby -e 'require "yaml"; ARGV.each { |file| YAML.parse_file(file); puts "YAML OK: #{file}" }' "${workflows[@]}" "${composite_actions[@]}"
           bash -n .github/scripts/resolve-successful-run.sh
 
+      - name: Validate Actions handoff topology and stability contract
+        run: |
+          set -euo pipefail
+          grep -Fq 'workflows: ["V37 qualification"]' .github/workflows/v37-artifact-verification.yml
+          grep -Fq 'workflows: ["V37 artifact verification"]' .github/workflows/v37-browser-boot.yml
+          grep -Fq 'workflows: ["V37 browser boot"]' .github/workflows/v37-ten-minute-save-reload.yml
+          grep -Fq "main|v37-handoff-intake" .github/scripts/resolve-successful-run.sh
+          grep -Fq 'default: "1.65.2"' .github/actions/setup-playwright/action.yml
+          grep -Fq 'actions/cache@v4' .github/actions/setup-playwright/action.yml
+          grep -Fq 'const cycleMs = 30000;' .github/workflows/v37-ten-minute-save-reload.yml
+          grep -Fq 'const cycles = 20;' .github/workflows/v37-ten-minute-save-reload.yml
+          if grep -En 'BROWSER_BOOT_RUN_ID: *"?[0-9]+|CANDIDATE_RUN_ID: *"?[0-9]+|SOURCE_BUILD_RUN_ID: *"?[0-9]+' \
+            .github/workflows/v37-artifact-verification.yml \
+            .github/workflows/v37-browser-boot.yml \
+            .github/workflows/v37-singleplayer-world-smoke.yml \
+            .github/workflows/v37-pause-ui-probe.yml \
+            .github/workflows/v37-ten-minute-save-reload.yml; then
+            echo "::error::A downstream workflow contains a pinned historical run ID."
+            exit 1
+          fi
+          echo "Actions handoff and 10-minute stability contract PASS"
+
       - name: Check JavaScript syntax
         run: |
           set -euo pipefail
