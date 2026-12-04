@@ -510,8 +510,8 @@ write(uber_rel, uber)
 dispatcher_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java"
 dispatcher = read(dispatcher_rel)
 dispatcher, fair_turn_changes = re.subn(
-    r"(GPU_UPLOADS_PER_ARENA_TURN\\s*=\\s*)\\d+",
-    r"\\g<1>2",
+    r"(GPU_UPLOADS_PER_ARENA_TURN\s*=\s*)\d+",
+    r"\g<1>2",
     dispatcher,
 )
 if fair_turn_changes != 1:
