@@ -324,8 +324,8 @@ jobs:
           for p in pools:
             lines=p.read_text(errors="replace").splitlines()
             print(f"\\n--- {p.relative_to(project)} ({len(lines)} lines) ---")
-            pats=re.compile(r"MeshWorkerPool\\(|explicitWorkerCount|initialWorkerTarget|poolSize|workerCeiling|nomesh|meshworkers|query|search|parse|profile|policyProfile|adaptive|create\(",re.I)
-            hits=[i for i,line in enumerate(lines) if pats.search(line)]
+            terms=["MeshWorkerPool(", "explicitWorkerCount", "initialWorkerTarget", "poolSize", "workerCeiling", "nomesh", "meshworkers", "query", "search", "parse", "policyProfile", "adaptive", "create("]
+            hits=[i for i,line in enumerate(lines) if any(t.lower() in line.lower() for t in terms)]
             seen=set()
             for i in hits:
               lo,hi=max(0,i-5),min(len(lines),i+12)
