@@ -2,7 +2,6 @@ name: V37 gameplay and FPS harness static checks
 
 on:
   pull_request:
-    branches: [main]
     paths:
       - "ci/**"
       - ".github/workflows/**"
