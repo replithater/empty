@@ -4,12 +4,6 @@ on:
   push:
     branches: [main]
     paths:
-      - ".github/workflows/v37-qualification.yml"
-      - "ci/**"
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/v37-qualification.yml"
       - "ci/**"
   release:
     types: [published]
@@ -24,7 +18,7 @@ concurrency:
 
 jobs:
   qualify:
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v37-handoff-intake'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v37-handoff-intake'
     name: Verify V37 source and build standalone HTML
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -202,12 +196,8 @@ jobs:
           python3 .github/workflows/patch-v37-inline-epk.py "$OUTPUT" \
             2>&1 | tee qualification-logs/inline-epk-browser-patch.log
 
-      - name: Install Playwright Chromium
-        run: |
-          set -euo pipefail
-          npm install --no-save --no-audit --no-fund playwright
-          npx playwright install --with-deps chromium
-
+      - name: Set up cached Playwright Chromium
+        uses: ./.github/actions/setup-playwright
       - name: Serve the built V37 standalone HTML
         run: |
           set -euo pipefail

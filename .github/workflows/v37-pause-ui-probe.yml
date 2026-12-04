@@ -1,11 +1,12 @@
 name: V37 pause-menu UI probe
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/v37-pause-ui-probe.yml"
   workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Optional successful source run ID; leave blank to use the latest successful main run."
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -22,7 +23,6 @@ jobs:
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
-      BROWSER_BOOT_RUN_ID: "47103872488"
 
     steps:
       - name: Check out pause-probe workflow
@@ -32,6 +32,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Resolve successful source run
+        shell: bash
+        env:
+          REQUESTED_RUN_ID: ${{ github.event.inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          BROWSER_BOOT_RUN_ID="$(bash .github/scripts/resolve-successful-run.sh v37-browser-boot.yml "$REQUESTED_RUN_ID")"
+          echo "Resolved source run: $BROWSER_BOOT_RUN_ID"
+          echo "BROWSER_BOOT_RUN_ID=$BROWSER_BOOT_RUN_ID" >> "$GITHUB_ENV"
 
       - name: Download V37 browser-boot candidate
         run: |
@@ -51,11 +61,8 @@ jobs:
           python3 .github/workflows/patch-v37-inline-epk.py "$V37_HTML" \
             2>&1 | tee pause-results/inline-epk-patch.log
 
-      - name: Install Playwright Chromium
-        run: |
-          set -euo pipefail
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
+      - name: Set up cached Playwright Chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Serve V37
         run: |

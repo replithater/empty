@@ -1,12 +1,15 @@
 name: V37 browser boot
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/v37-browser-boot.yml"
-      - ".github/workflows/patch-v37-inline-epk.py"
+  workflow_run:
+    workflows: ["V37 artifact verification"]
+    types: [completed]
   workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Optional successful source run ID; leave blank to use the latest successful main run."
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -21,9 +24,9 @@ jobs:
     name: Verify inline EPK loading and game-ready state
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'v37-handoff-intake'))
     env:
       GH_TOKEN: ${{ github.token }}
-      CANDIDATE_RUN_ID: "47101199133"
 
     steps:
       - name: Check out browser-boot workflow
@@ -33,6 +36,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Resolve successful source run
+        shell: bash
+        env:
+          REQUESTED_RUN_ID: ${{ github.event.workflow_run.id || github.event.inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          CANDIDATE_RUN_ID="$(bash .github/scripts/resolve-successful-run.sh v37-artifact-verification.yml "$REQUESTED_RUN_ID")"
+          echo "Resolved source run: $CANDIDATE_RUN_ID"
+          echo "CANDIDATE_RUN_ID=$CANDIDATE_RUN_ID" >> "$GITHUB_ENV"
 
       - name: Download verified full-audio V37 candidate
         run: |
@@ -59,11 +72,8 @@ jobs:
             2>&1 | tee browser-results/inline-epk-patch.log
           sha256sum "$V37_HTML" | tee browser-results/patched-html-sha256.txt
 
-      - name: Install Playwright Chromium
-        run: |
-          set -euo pipefail
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
+      - name: Set up cached Playwright Chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Serve the patched standalone HTML
         run: |

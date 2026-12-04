@@ -1,11 +1,15 @@
 name: V37 ten-minute stability and save-reload
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/v37-ten-minute-save-reload.yml"
+  workflow_run:
+    workflows: ["V37 browser boot"]
+    types: [completed]
   workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Optional successful source run ID; leave blank to use the latest successful main run."
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -20,9 +24,9 @@ jobs:
     name: Play 10 minutes, save/quit, then reload the normal world
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'v37-handoff-intake'))
     env:
       GH_TOKEN: ${{ github.token }}
-      BROWSER_BOOT_RUN_ID: "47103872488"
 
     steps:
       - name: Check out stability workflow
@@ -32,6 +36,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Resolve successful source run
+        shell: bash
+        env:
+          REQUESTED_RUN_ID: ${{ github.event.workflow_run.id || github.event.inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          BROWSER_BOOT_RUN_ID="$(bash .github/scripts/resolve-successful-run.sh v37-browser-boot.yml "$REQUESTED_RUN_ID")"
+          echo "Resolved source run: $BROWSER_BOOT_RUN_ID"
+          echo "BROWSER_BOOT_RUN_ID=$BROWSER_BOOT_RUN_ID" >> "$GITHUB_ENV"
 
       - name: Download singleplayer-world-qualified V37 candidate
         run: |
@@ -53,19 +67,8 @@ jobs:
           python3 .github/workflows/patch-v37-inline-epk.py "$V37_HTML" \
             2>&1 | tee stability-results/inline-epk-patch.log
 
-      - name: Cache Playwright Chromium
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/.npm
-          key: playwright-chromium-npm-${{ runner.os }}-${{ hashFiles('.github/workflows/v37-ten-minute-save-reload.yml') }}
-
-      - name: Install Playwright Chromium
-        run: |
-          set -euo pipefail
-          npm install --no-save --no-audit --no-fund playwright
-          npx playwright install --with-deps chromium
+      - name: Set up cached Playwright Chromium
+        uses: ./.github/actions/setup-playwright
 
       - name: Serve V37 locally
         run: |
