@@ -1,0 +1,127 @@
+name: V37 performance source inspection
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/v37-performance-inspection.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_SHA256: "73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify V37 source handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download v37-handoff-intake --repo "$GITHUB_REPOSITORY" \
+            --pattern "V37-26.2-Handoff-20261202.zip" --dir "$RUNNER_TEMP"
+          echo "$ARCHIVE_SHA256  $RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" | sha256sum --check
+          mkdir -p handoff
+          unzip -q "$RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" -d handoff
+          find handoff -maxdepth 3 -type d | head -40
+      - name: Print gameplay A/B plan and relevant rendering source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("handoff")
+          plans = list(root.rglob("GAMEPLAY-AB-TEST.md"))
+          print("\n========== GAMEPLAY A/B PLAN ==========")
+          if not plans:
+              print("PLAN_NOT_FOUND")
+          for plan in plans:
+              print(f"--- {plan} ---")
+              print(plan.read_text(errors="replace"))
+
+          projects = list(root.glob("*/SOURCE/project"))
+          if not projects:
+              projects = list(root.rglob("SOURCE/project"))
+          if not projects:
+              raise SystemExit("SOURCE/project not found in verified handoff")
+          project = projects[0]
+          java_root = project / "game/src/main/java"
+          print(f"\nSOURCE_ROOT={java_root}")
+          if not java_root.is_dir():
+              raise SystemExit("Java game source root missing")
+
+          name_re = re.compile(
+              r"(Chunk|Section|LevelRenderer|GameRenderer|Minecraft|"
+              r"RenderSystem|RenderChunk|Mesh|Frustum|Buffer|"
+              r"ViewArea|WorldRenderer|EaglercraftGPU|"
+              r"PlatformOpenGL|WebGL).*\.java$",
+              re.I,
+          )
+          hot_re = re.compile(
+              r"(compile|rebuild|render|upload|vertex|buffer|"
+              r"chunk|section|frustum|visible|sort|queue|"
+              r"transluc|terrain|drawElements|drawArrays|"
+              r"glBufferData|glBufferSubData|glDraw)",
+              re.I,
+          )
+          files = [p for p in java_root.rglob("*.java") if name_re.search(p.name)]
+          files.sort(key=lambda p: (
+              0 if re.search(r"(SectionRender|ChunkRender|LevelRenderer|"
+                             r"MeshWorker|RenderSystem|EaglercraftGPU)", p.name, re.I) else 1,
+              -p.stat().st_size,
+              str(p),
+          ))
+          print(f"\n========== SOURCE INVENTORY: {len(files)} candidate Java files ==========")
+          for p in files[:80]:
+              print(f"{p.relative_to(project)}\t{p.stat().st_size} bytes")
+
+          print("\n========== HOT-PATH EXCERPTS (top 22 files) ==========")
+          for p in files[:22]:
+              lines = p.read_text(errors="replace").splitlines()
+              matches = [i for i, line in enumerate(lines)
+                         if hot_re.search(line) and (
+                             "(" in line or "for (" in line or "while (" in line
+                             or "draw" in line.lower() or "buffer" in line.lower()
+                         )]
+              if not matches:
+                  continue
+              print(f"\n--- {p.relative_to(project)} ({len(lines)} lines) ---")
+              emitted = set()
+              for i in matches[:45]:
+                  lo, hi = max(0, i-2), min(len(lines), i+4)
+                  if any(j in emitted for j in range(lo, hi)):
+                      continue
+                  print(f"@@ lines {lo+1}-{hi}")
+                  for j in range(lo, hi):
+                      print(f"{j+1:5}: {lines[j]}")
+                      emitted.add(j)
+
+          print("\n========== PERFORMANCE TEST / RENDER SETTINGS REFERENCES ==========")
+          refs = []
+          for p in project.rglob("*"):
+              if not p.is_file() or p.suffix.lower() not in {".java", ".js", ".json", ".properties", ".md"}:
+                  continue
+              try:
+                  txt = p.read_text(errors="replace")
+              except OSError:
+                  continue
+              if re.search(r"render.?distance|chunk.?load|chunk.?update|fps|frame.?time|eight.?chunk|8.?chunk", txt, re.I):
+                  refs.append(p)
+          for p in refs[:100]:
+              print(p.relative_to(project))
+          PY
+      - name: Upload source inspection report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v37-performance-source-inspection
+          path: handoff
+          retention-days: 2
+          if-no-files-found: ignore
