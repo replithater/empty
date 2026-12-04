@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: v37-ten-minute-save-reload
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   stability-save-reload:
