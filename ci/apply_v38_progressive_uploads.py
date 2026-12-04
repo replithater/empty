@@ -602,6 +602,20 @@ actual_test = replace_once(
     'check(staging.liveHandles()==3,"partial and deferred staging handles stay alive");',
     "update handle count for partial progress",
 )
+actual_test = replace_once(
+    actual_test,
+    '''   check(arena.eaglerStagedAllocationCount()==0,"second frame drains deferred entries");
+   check(staging.liveHandles()==0,"all staging handles closed after drain");
+   check(uploaded.size()==4,"each completed allocation callback fires exactly once");''',
+    '''   check(arena.eaglerStagedAllocationCount()==1,"copy-operation cap defers the final small entry");
+   check(staging.liveHandles()==1,"the final deferred staging handle remains alive");
+   GpuUploadBudget frame3 = new GpuUploadBudget(5L*1024*1024,2);
+   try(StagingBuffer.Uploader uploader=staging.startUploading()) { arena.uploadStagedAllocations(device,uploader,frame3); }
+   check(arena.eaglerStagedAllocationCount()==0,"third frame drains the final deferred entry");
+   check(staging.liveHandles()==0,"all staging handles close after completion");
+   check(uploaded.size()==4,"each completed allocation callback fires exactly once");''',
+    "update second-frame copy-budget expectation",
+)
 write(actual_test_rel, actual_test)
 
 # A focused test compiles the actual UberGpuBuffer against a fake staging backend.
