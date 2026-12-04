@@ -94,9 +94,10 @@ public final class GpuUploadBudget {
 write("game/src/main/java/com/mojang/blaze3d/vertex/GpuUploadBudget.java", budget)
 
 
-# 2. Give staging backends explicit copy alignment and support bounded handle subranges.
+# 2. Give staging backends explicit copy alignment, bounded CPU overflow, and subrange copies.
 staging_rel = "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.java"
 staging = read(staging_rel)
+
 old_try_append = '''   public StagingBuffer.@Nullable BufferHandle tryAppend(final ByteBuffer buffer) {
       int writeOffset = this.nextWriteOffset;
       int bufferSize = buffer.remaining();
@@ -155,14 +156,17 @@ new_try_append = '''   public StagingBuffer.@Nullable BufferHandle tryAppend(fin
       return new StagingBuffer.BufferHandle(writeOffset, storedSize);
    }'''
 staging = replace_once(staging, old_try_append, new_try_append, "StagingBuffer.tryAppend")
+
 staging = replace_once(
     staging,
     "   protected abstract ByteBuffer getWriteBuffer();",
     "   protected abstract ByteBuffer getWriteBuffer();\n\n   /** Alignment required by this backend's GPU copy operation. */\n   protected abstract int copyAlignment();",
     "StagingBuffer.copyAlignment declaration",
 )
+
 staging = replace_once(
     staging,
+    "   protected abstract int copyAlignment();",
     '''   protected abstract int copyAlignment();
 
    /** Optional bounded overflow arena for CPU-write staging backends. */
@@ -176,6 +180,7 @@ staging = replace_once(
    protected void releaseOverflowHandle() { }''',
     "StagingBuffer overflow hooks",
 )
+
 staging = replace_once(
     staging,
     '''   public class BufferHandle implements AutoCloseable {
@@ -254,17 +259,47 @@ staging = replace_once(
    }''',
     "StagingBuffer overflow handle storage",
 )
+
 staging = replace_once(
     staging,
-    '''      protected int copyAlignment() {
-         return 1;
+    '''   private static class Cpu extends StagingBuffer {
+      private final ByteBuffer stagingBuffer;
+
+      private Cpu(final int bufferSize) {
+         this.stagingBuffer = MemoryUtil.memAlloc(bufferSize);
       }''',
-    '''      protected int copyAlignment() {
+    '''   private static class Cpu extends StagingBuffer {
+      private final ByteBuffer stagingBuffer;
+      private final int maxOverflowBytes;
+      private @Nullable ByteBuffer overflowBuffer;
+      private int overflowWriteOffset;
+      private int overflowHandleCount;
+
+      private Cpu(final int bufferSize) {
+         this.stagingBuffer = MemoryUtil.memAlloc(bufferSize);
+         this.maxOverflowBytes = Math.min(8 * 1024 * 1024, Math.max(1024 * 1024, bufferSize / 2));
+      }''',
+    "CPU overflow arena fields",
+)
+
+staging = replace_once(
+    staging,
+    '''      protected ByteBuffer getWriteBuffer() {
+         return this.stagingBuffer;
+      }''',
+    '''      protected ByteBuffer getWriteBuffer() {
+         return this.stagingBuffer;
+      }
+
+      @Override
+      protected int copyAlignment() {
          return 1;
       }
 
       @Override
       protected StagingBuffer.BufferHandle tryAppendOverflow(final ByteBuffer buffer, final int storedSize) {
+         // Fixed-capacity secondary arena absorbs short chunk-install bursts without an
+         // unbounded memory expansion or an unbudgeted full-ring GPU drain.
          if (storedSize > this.maxOverflowBytes) {
             return null;
          }
@@ -289,7 +324,7 @@ staging = replace_once(
          }
          this.overflowWriteOffset = writeOffset + storedSize;
          this.overflowHandleCount++;
-         return new StagingBuffer.BufferHandle(writeOffset, storedSize, this.overflowBuffer);
+         return new BufferHandle(writeOffset, storedSize, this.overflowBuffer);
       }
 
       @Override
@@ -308,73 +343,9 @@ staging = replace_once(
             this.overflowWriteOffset = 0;
          }
       }''',
-    "CPU overflow allocation and copy",
-)
-staging = replace_once(
-    staging,
-    '''      private final ByteBuffer stagingBuffer;
-
-      private Cpu(final int bufferSize) {
-         this.stagingBuffer = MemoryUtil.memAlloc(bufferSize);
-      }''',
-    '''      private final ByteBuffer stagingBuffer;
-      private final int maxOverflowBytes;
-      private @Nullable ByteBuffer overflowBuffer;
-      private int overflowWriteOffset;
-      private int overflowHandleCount;
-
-      private Cpu(final int bufferSize) {
-         this.stagingBuffer = MemoryUtil.memAlloc(bufferSize);
-         this.maxOverflowBytes = Math.min(8 * 1024 * 1024, Math.max(1024 * 1024, bufferSize / 2));
-      }''',
-    "CPU overflow arena fields",
-)
-staging = replace_once(
-    staging,
-    '''      protected void copyTo(final CommandEncoder encoder, final GpuBuffer dstBuffer, final long dstOffset, final long stagingBufferOffset, final long copySize) {
-         encoder.writeToBuffer(dstBuffer.slice(dstOffset, copySize), this.stagingBuffer.slice((int)stagingBufferOffset, (int)copySize));
-      }''',
-    '''      protected void copyTo(final CommandEncoder encoder, final GpuBuffer dstBuffer, final long dstOffset, final long stagingBufferOffset, final long copySize) {
-         encoder.writeToBuffer(dstBuffer.slice(dstOffset, copySize), this.stagingBuffer.slice((int)stagingBufferOffset, (int)copySize));
-      }''',
-    "retain CPU primary copy path",
-)
-staging = replace_once(
-    staging,
-    '''      public void close() {
-         MemoryUtil.memFree(this.stagingBuffer);
-      }''',
-    '''      public void close() {
-         MemoryUtil.memFree(this.stagingBuffer);
-         if (this.overflowBuffer != null) {
-            MemoryUtil.memFree(this.overflowBuffer);
-            this.overflowBuffer = null;
-         }
-      }''',
-    "release CPU overflow arena",
-)
-staging = replace_once(
-    staging,
-    '''         StagingBuffer.this.copyTo(this.encoder, dstBuffer, dstOffset, absoluteSourceOffset, copySize);''',
-    '''         if (srcBuffer.overflowBuffer != null) {
-            StagingBuffer.this.copyOverflowTo(this.encoder, dstBuffer, dstOffset,
-               srcBuffer.overflowBuffer, absoluteSourceOffset, copySize);
-         } else {
-            StagingBuffer.this.copyTo(this.encoder, dstBuffer, dstOffset, absoluteSourceOffset, copySize);
-         }''',
-    "dispatch overflow copies",
+    "CPU overflow implementation",
 )
 
-    '''      protected ByteBuffer getWriteBuffer() {
-         return this.stagingBuffer;
-      }
-
-      @Override
-      protected int copyAlignment() {
-         return 1;
-      }''',
-    "CPU staging alignment",
-)
 staging = replace_once(
     staging,
     '''      protected ByteBuffer getWriteBuffer() {
@@ -392,6 +363,7 @@ staging = replace_once(
       }''',
     "persistently mapped staging alignment",
 )
+
 staging = replace_once(
     staging,
     '''      public void copyTo(final StagingBuffer.BufferHandle srcBuffer, final GpuBuffer dstBuffer, final long dstOffset) {
@@ -416,10 +388,16 @@ staging = replace_once(
                || copySize % alignment != 0L) {
             throw new IllegalArgumentException("Staging copy range violates backend alignment of " + alignment);
          }
-         StagingBuffer.this.copyTo(this.encoder, dstBuffer, dstOffset, absoluteSourceOffset, copySize);
+         if (srcBuffer.overflowBuffer != null) {
+            StagingBuffer.this.copyOverflowTo(this.encoder, dstBuffer, dstOffset,
+               srcBuffer.overflowBuffer, absoluteSourceOffset, copySize);
+         } else {
+            StagingBuffer.this.copyTo(this.encoder, dstBuffer, dstOffset, absoluteSourceOffset, copySize);
+         }
       }''',
     "StagingBuffer.Uploader.copyTo overload",
 )
+
 write(staging_rel, staging)
 
 
