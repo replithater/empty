@@ -1,8 +1,6 @@
-'use strict';
-
-const fs = require('node:fs');
-const path = require('node:path');
-const { chromium } = require('playwright');
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
 
 const html = process.env.V37_HTML;
 if (!html || !fs.existsSync(html)) throw new Error('V37_HTML must identify the built standalone HTML');
