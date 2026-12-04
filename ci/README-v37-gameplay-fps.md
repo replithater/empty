@@ -40,9 +40,9 @@ In another terminal, install Playwright and its browser if needed:
 
 From the repository checkout, run the same A/B in a headed browser with the browser's default GPU backend. Set V37_BENCH_HEADLESS=0:
 
-    V37_HTML=/absolute/path/to/eaglercraft-26.2-v37.html V37_URL=http://127.0.0.1:4173/eaglercraft-26.2-v37.html V37_BENCH_HEADLESS=0 V37_BENCH_REPEATS=3 node ci/v37-fps-eight-chunk-ab.mjs
+    V37_HTML=/absolute/path/to/eaglercraft-26.2-v37.html V37_URL=http://127.0.0.1:4173/eaglercraft-26.2-v37.html V37_BENCH_HEADLESS=0 V37_BENCH_VIEWPORT_WIDTH=1440 V37_BENCH_VIEWPORT_HEIGHT=900 V37_BENCH_DPR=1 V37_BENCH_REPEATS=3 node ci/v37-fps-eight-chunk-ab.mjs
 
-The script writes gameplay-results/fps-eight-chunk-ab.json and gameplay-results/fps-eight-chunk-ab.csv. Check environment.renderer and environment.vendor in the JSON. A SwiftShader or other software renderer means the run is not a hardware-GPU measurement. Keep the device plugged in, close unrelated apps/tabs, use the same display resolution, and let the device cool between repeated runs.
+The script writes gameplay-results/fps-eight-chunk-ab.json and gameplay-results/fps-eight-chunk-ab.csv. The default viewport is 1440x900 at DPR 1; set V37_BENCH_VIEWPORT_WIDTH, V37_BENCH_VIEWPORT_HEIGHT, and V37_BENCH_DPR to match the device/browser setup you are comparing. Check environment.renderer and environment.vendor in the JSON. A SwiftShader or other software renderer means the run is not a hardware-GPU measurement. Keep the device plugged in, close unrelated apps/tabs, use the same viewport and DPR for every mode, and let the device cool between repeated runs.
 
 ## Interpretation
 
