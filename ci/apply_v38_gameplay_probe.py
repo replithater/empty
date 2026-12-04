@@ -232,7 +232,7 @@ write(block_rel, block)
 guards_rel = "tools/v37-gpu-upload-budget-tests/source-guards.py"
 guards = read(guards_rel)
 guards += '''
-\\n# Gameplay probe must remain inert in normal builds and report authoritative menu state only
+\n# Gameplay probe must remain inert in normal builds and report authoritative menu state only
 # when the browser autotest flag is explicitly set.
 common_platform = (root / "platform/src/main/java/net/lax1dude/eaglercraft/v1_8/internal/PlatformBootSignal.java").read_text()
 web_platform = (root / "platform-teavm/src/main/java/net/lax1dude/eaglercraft/v1_8/internal/PlatformBootSignal.java").read_text()
