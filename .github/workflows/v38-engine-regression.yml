@@ -1,0 +1,87 @@
+name: V38 engine source regression
+
+on:
+  pull_request:
+    branches: [main, fps-inventory-qa]
+    paths:
+      - "ci/apply_v38_progressive_uploads.py"
+      - "ci/engine/**"
+      - "ci/test_v38_worker_result_policy.py"
+      - ".github/workflows/v38-engine-regression.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v38-engine-regression-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Apply V38 overlays and run renderer/worker regression suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_ARCHIVE_SHA256: "73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
+
+    steps:
+      - name: Check out engine overlay
+        uses: actions/checkout@v4
+
+      - name: Install JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Download and verify the exact V37 source handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v38-source" engine-results
+          gh release download v37-handoff-intake \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "V37-26.2-Handoff-20261202.zip" \
+            --dir "$RUNNER_TEMP/v38-source"
+          ARCHIVE="$RUNNER_TEMP/v38-source/V37-26.2-Handoff-20261202.zip"
+          echo "$SOURCE_ARCHIVE_SHA256  $ARCHIVE" | sha256sum --check
+          mkdir -p handoff
+          unzip -q "$ARCHIVE" -d handoff
+          test -d handoff/V37-26.2-Handoff-20261202/SOURCE/project
+          echo "SOURCE_ARCHIVE_SHA256=$SOURCE_ARCHIVE_SHA256" | tee engine-results/provenance.txt
+          echo "SOURCE_COMMIT=$GITHUB_SHA" | tee -a engine-results/provenance.txt
+
+      - name: Apply progressive GPU uploads and bounded result-install scheduling
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/apply_v38_progressive_uploads.py
+          python3 ci/apply_v38_progressive_uploads.py 2>&1 | tee engine-results/v38-overlay.log
+          grep -Fq "MeshResultInstallPolicyTest PASS" engine-results/v38-overlay.log
+
+      - name: Run all V31-V37 source regression suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
+          bash "$HANDOFF/BUILD/run-source-tests.sh" 2>&1 | tee engine-results/source-regressions.log
+
+      - name: Run actual GPU upload allocator integration tests and source guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202/SOURCE/project"
+          cd "$PROJECT"
+          bash tools/v37-gpu-upload-budget-tests/run-tests.sh 2>&1 | tee "$GITHUB_WORKSPACE/engine-results/gpu-upload-tests.log"
+          python3 tools/v37-gpu-upload-budget-tests/source-guards.py 2>&1 | tee "$GITHUB_WORKSPACE/engine-results/upload-source-guards.log"
+
+      - name: Upload engine regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v38-engine-regression-${{ github.run_number }}-${{ github.run_attempt }}
+          path: engine-results/
+          if-no-files-found: warn
+          retention-days: 14

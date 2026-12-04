@@ -17,6 +17,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Install JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
       - name: Install Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -35,6 +41,12 @@ jobs:
           set -euo pipefail
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
 
+      - name: Compile and run V38 worker-result fairness regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_worker_result_policy.py
+          python3 ci/test_v38_worker_result_policy.py
+
       - name: Verify required gameplay and benchmark cases remain present
         run: |
           set -euo pipefail
@@ -51,6 +63,8 @@ jobs:
           grep -Fq "integrated server confirms the Survival stone block was broken" ci/v37-gameplay-inventory.mjs
           grep -Fq "mining stone with a wooden pickaxe produces and collects a cobblestone drop" ci/v37-gameplay-inventory.mjs
           grep -Fq "reportAutotestBlockBreak" ci/apply_v38_gameplay_probe.py
+          grep -Fq "DEFAULT_MAX_PRIORITY_BURST" ci/apply_v38_progressive_uploads.py
+          grep -Fq "MeshResultInstallPolicyTest PASS" ci/engine/WorkerResultInstallPolicyTest.java
           grep -Fq "meshworkers=1" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "meshworkers=2" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "'nomesh'" ci/v37-fps-eight-chunk-ab.mjs

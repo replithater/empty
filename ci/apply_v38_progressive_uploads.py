@@ -3,6 +3,8 @@
 
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent / "handoff" / "V37-26.2-Handoff-20261202" / "SOURCE" / "project"
 
@@ -709,6 +711,121 @@ if fair_turn_changes != 1:
     raise SystemExit(f"expected one GPU_UPLOADS_PER_ARENA_TURN declaration, found {fair_turn_changes}")
 write(dispatcher_rel, dispatcher)
 
+# V38-B: bounded priority bursts for worker-result installation.
+# Urgent player edits still lead, but sustained edits cannot indefinitely defer
+# ordinary terrain meshes already waiting in the result queue.
+engine_source_dir = Path(__file__).resolve().parent / "engine"
+result_policy = (engine_source_dir / "WorkerResultInstallPolicy.java").read_text()
+policy_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/WorkerResultInstallPolicy.java"
+write(policy_rel, result_policy)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''   private final ArrayDeque<SectionRenderDispatcher.WorkerResult> workerResultQueue = new ArrayDeque<>();''',
+    '''   private final ArrayDeque<SectionRenderDispatcher.WorkerResult> workerResultQueue = new ArrayDeque<>();
+   private final WorkerResultInstallPolicy<SectionRenderDispatcher.WorkerResult> workerResultInstallPolicy =
+      new WorkerResultInstallPolicy<>(WorkerResultInstallPolicy.DEFAULT_MAX_PRIORITY_BURST);''',
+    "worker-result bounded install policy field",
+)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''   private static final class WorkerResult {
+      final int jobId;
+      final byte @Nullable [] blob;
+      final boolean error;
+      final @Nullable String message;
+
+      WorkerResult(final int jobId, final byte @Nullable [] blob, final boolean error, final @Nullable String message) {
+         this.jobId = jobId;
+         this.blob = blob;
+         this.error = error;
+         this.message = message;
+      }
+   }''',
+    '''   private static final class WorkerResult implements WorkerResultInstallPolicy.PriorityResult {
+      final int jobId;
+      final byte @Nullable [] blob;
+      final boolean error;
+      final @Nullable String message;
+      final boolean priority;
+
+      WorkerResult(final int jobId, final byte @Nullable [] blob, final boolean error,
+            final @Nullable String message, final boolean priority) {
+         this.jobId = jobId;
+         this.blob = blob;
+         this.error = error;
+         this.message = message;
+         this.priority = priority;
+      }
+
+      @Override
+      public boolean isPriorityInstall() {
+         return this.priority && !this.error;
+      }
+   }''',
+    "WorkerResult priority snapshot",
+)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''         SectionRenderDispatcher.WorkerResult result = new SectionRenderDispatcher.WorkerResult(jobId, blob, error, message);
+         SectionRenderDispatcher.RenderSection.CompileTask task = this.workerInFlight.get(jobId);
+         if (task != null && task.playerPriority()) {
+            this.workerResultQueue.addFirst(result);
+         } else {
+            this.workerResultQueue.addLast(result);
+         }''',
+    '''         SectionRenderDispatcher.RenderSection.CompileTask task = this.workerInFlight.get(jobId);
+         boolean priority = task != null && task.playerPriority();
+         SectionRenderDispatcher.WorkerResult result =
+            new SectionRenderDispatcher.WorkerResult(jobId, blob, error, message, priority);
+         if (priority) {
+            this.workerResultQueue.addFirst(result);
+         } else {
+            this.workerResultQueue.addLast(result);
+         }''',
+    "enqueue priority snapshot",
+)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''            if (!capped) {
+               wr = this.workerResultQueue.poll();
+            } else {''',
+    '''            if (!capped) {
+               wr = this.workerResultInstallPolicy.poll(this.workerResultQueue);
+            } else {''',
+    "bounded worker-result poll",
+)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''      synchronized (this.workerResultQueue) {
+         this.workerResultQueue.clear();
+      }
+      if (this.meshReconstructBuffers != null) {''',
+    '''      synchronized (this.workerResultQueue) {
+         this.workerResultQueue.clear();
+         this.workerResultInstallPolicy.reset();
+      }
+      if (this.meshReconstructBuffers != null) {''',
+    "reset worker-result policy on dispose",
+)
+write(dispatcher_rel, dispatcher)
+
+# Compile/run an isolated deterministic test against the exact policy class written above.
+policy_test_rel = "tools/v37-gpu-upload-budget-tests/WorkerResultInstallPolicyTest.java"
+policy_test = (engine_source_dir / "WorkerResultInstallPolicyTest.java").read_text()
+write(policy_test_rel, policy_test)
+
+with tempfile.TemporaryDirectory(prefix="mesh-result-install-policy-") as temp_dir:
+    policy_source = ROOT / policy_rel
+    test_source = ROOT / policy_test_rel
+    subprocess.run(["javac", "-d", temp_dir, str(policy_source), str(test_source)], check=True)
+    subprocess.run(["java", "-cp", temp_dir, "WorkerResultInstallPolicyTest"], check=True)
+
+
 
 # 4. Update the fake backend and tests to exercise real incremental state transitions.
 stub_rel = "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java"
@@ -1001,8 +1118,11 @@ assert "eaglerOldestPendingUploadAgeFrames()" in uber, "pending age telemetry mi
 assert "eaglerOldestPendingUploadBytes()" in uber, "oldest remaining-byte telemetry missing"
 assert "GPU_UPLOADS_PER_ARENA_TURN" in dispatcher, "six-lane upload fairness must be retained"
 assert "this.gpuUploadArenaCursor" in dispatcher, "rotating upload-lane start must be retained"
-print("V38 progressive upload source guards PASS")
+assert "WorkerResultInstallPolicy" in dispatcher, "bounded priority result installation policy missing"
+assert "DEFAULT_MAX_PRIORITY_BURST" in dispatcher, "bounded urgent install burst missing"
+assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset on dispose missing"
+print("V38 progressive upload and V38-B result fairness source guards PASS")
 '''
 write(guards_rel, guards)
 
-print("V38 progressive GPU uploads and regression tests applied.")
+print("V38 progressive GPU uploads and bounded worker-result fairness applied.")
