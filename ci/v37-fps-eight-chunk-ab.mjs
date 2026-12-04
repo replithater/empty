@@ -178,7 +178,7 @@ function toCsv(rows) {
     ['peakGpuUploadBytesPerSample', 'workerTelemetry.peakGpuUploadBytesPerSample'],
     ['forcedGpuUploadDrainDelta', 'workerTelemetry.forcedGpuUploadDrainDelta'],
     ['peakUsedHeapBytes', 'workerTelemetry.peakUsedHeapBytes'],
-    ['workerModeConfirmed', 'modeCheck.confirmed'], ['pageErrorCount', 'pageErrors.length']
+    ['workerModeConfirmed', 'modeCheck.confirmed'], ['pageErrorCount', 'pageErrors']
   ];
   const csvValue = value => {
     const text = value === null || value === undefined ? '' : String(value);
