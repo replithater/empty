@@ -262,7 +262,9 @@ async function runOneInContext(context, mode, repeat) {
   }
 
   await command(page, '/gamemode creative');
-  await command(page, '/tp @s 0 140 0 0 0');
+  await command(page, '/time set noon');
+  await command(page, '/weather clear 1000000');
+  await command(page, '/tp @s 0 80 0 0 0');
   const center = await page.evaluate(() => ({ x: innerWidth / 2, y: innerHeight / 2 }));
   await page.mouse.click(center.x, center.y, { button: 'left' }).catch(() => {});
   await startFrameProbe(page);
@@ -283,9 +285,8 @@ async function runOneInContext(context, mode, repeat) {
     window.__v37FrameLast = 0;
   });
 
-  // Repeatable creative-flight segment into freshly generated terrain.
+  // Repeatable creative-flight segment through surface terrain and previously unseen chunks.
   await page.keyboard.down('w');
-  await page.keyboard.down('Space'); // ascend while moving forward
   const segmentStart = Date.now();
   let turn = 0;
   while (Date.now() - segmentStart < MOVEMENT_MS) {
@@ -296,7 +297,6 @@ async function runOneInContext(context, mode, repeat) {
     await page.mouse.move(x, center.y, { steps: 8 });
   }
   await page.keyboard.up('w').catch(() => {});
-  await page.keyboard.up('Space').catch(() => {});
   const movementFrames = await getFrameSamples(page);
   const workerSamples = await stopAndReadWorkerTelemetry(page);
   const workerTelemetry = summarizeWorkerTelemetry(workerSamples);
