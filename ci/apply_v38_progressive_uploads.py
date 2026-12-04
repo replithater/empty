@@ -505,6 +505,19 @@ new_record = '''   private static final class StagedAllocationEntry<T> implement
 uber = replace_once(uber, old_record, new_record, "mutable progressive upload record")
 write(uber_rel, uber)
 
+# Bound each render-layer lane's turn so a solid-layer backlog cannot monopolize
+# the shared per-frame copy allowance before cutout/translucent lanes are visited.
+dispatcher_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java"
+dispatcher = read(dispatcher_rel)
+dispatcher, fair_turn_changes = re.subn(
+    r"(GPU_UPLOADS_PER_ARENA_TURN\\s*=\\s*)\\d+",
+    r"\\g<1>2",
+    dispatcher,
+)
+if fair_turn_changes != 1:
+    raise SystemExit(f"expected one GPU_UPLOADS_PER_ARENA_TURN declaration, found {fair_turn_changes}")
+write(dispatcher_rel, dispatcher)
+
 
 # 4. Update the fake backend and tests to exercise real incremental state transitions.
 stub_rel = "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java"
