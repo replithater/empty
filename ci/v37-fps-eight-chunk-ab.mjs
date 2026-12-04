@@ -12,7 +12,7 @@ const STATIONARY_MS = Number(process.env.V37_BENCH_STATIONARY_MS || 45000);
 const MOVEMENT_MS = Number(process.env.V37_BENCH_MOVEMENT_MS || 60000);
 const REPEATS = Number(process.env.V37_BENCH_REPEATS || 3);
 const OUT = process.env.V37_BENCH_OUT || 'gameplay-results/fps-eight-chunk-ab.json';
-const CSV_OUT = process.env.V37_BENCH_CSV_OUT || OUT.replace(/\\.json$/i, '.csv');
+const CSV_OUT = process.env.V37_BENCH_CSV_OUT || OUT.replace(/\.json$/i, '.csv');
 const BASE_URL = process.env.V37_URL || ('http://127.0.0.1:4173/' + path.basename(html));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
