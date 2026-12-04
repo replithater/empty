@@ -191,8 +191,27 @@ async function runOne(browser, mode, repeat) {
   const movementFrames = await getFrameSamples(page);
 
   const final = await getEnvironment(page);
+  const pool = final.workerPool || {};
+  let modeCheck = { confirmed: null, reason: 'No explicit mode assertion for this mode' };
+  if (mode === 'meshworkers=1') {
+    const confirmed = pool.initialWorkerTarget === 1 && pool.workerCeiling === 1;
+    modeCheck = { confirmed, reason: 'Expected initialWorkerTarget=1 and workerCeiling=1',
+      initialWorkerTarget: pool.initialWorkerTarget, workerCeiling: pool.workerCeiling };
+  } else if (mode === 'meshworkers=2') {
+    const confirmed = pool.initialWorkerTarget === 2 && pool.workerCeiling === 2;
+    modeCheck = { confirmed, reason: 'Expected initialWorkerTarget=2 and workerCeiling=2',
+      initialWorkerTarget: pool.initialWorkerTarget, workerCeiling: pool.workerCeiling };
+  } else if (mode === 'adaptive') {
+    const confirmed = pool.adaptiveWorkers === true && pool.initialWorkerTarget === 1;
+    modeCheck = { confirmed, reason: 'Expected adaptiveWorkers=true and initialWorkerTarget=1',
+      adaptiveWorkers: pool.adaptiveWorkers, initialWorkerTarget: pool.initialWorkerTarget };
+  } else if (mode === 'nomesh') {
+    modeCheck = { confirmed: null, reason: 'Record disabled/worker counters and worker startup logs',
+      disabled: pool.disabled, workers: pool.workers, ready: pool.ready };
+  }
   const report = {
     mode,
+    modeCheck,
     repeat,
     startedAt,
     endedAt: new Date().toISOString(),
@@ -205,7 +224,7 @@ async function runOne(browser, mode, repeat) {
     workerLogs: gameLogs
   };
   console.log('[fps] RESULT', JSON.stringify({
-    mode, repeat, stationary: report.stationary, movement: report.movement,
+    mode, repeat, modeCheck, stationary: report.stationary, movement: report.movement,
     workers: final.workerPool, errors: pageErrors.length
   }));
   await context.close();
