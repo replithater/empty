@@ -51,6 +51,8 @@ jobs:
           grep -Fq "integrated server confirms the Survival stone block was broken" ci/v37-gameplay-inventory.mjs
           grep -Fq "mining stone with a wooden pickaxe produces and collects a cobblestone drop" ci/v37-gameplay-inventory.mjs
           grep -Fq "reportAutotestBlockBreak" ci/apply_v38_gameplay_probe.py
+          grep -Fq "DEFAULT_MAX_PRIORITY_BURST" ci/apply_v38_progressive_uploads.py
+          grep -Fq "MeshResultInstallPolicyTest PASS" ci/apply_v38_progressive_uploads.py
           grep -Fq "meshworkers=1" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "meshworkers=2" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "'nomesh'" ci/v37-fps-eight-chunk-ab.mjs

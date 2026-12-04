@@ -3,6 +3,8 @@
 
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent / "handoff" / "V37-26.2-Handoff-20261202" / "SOURCE" / "project"
 
@@ -709,6 +711,265 @@ if fair_turn_changes != 1:
     raise SystemExit(f"expected one GPU_UPLOADS_PER_ARENA_TURN declaration, found {fair_turn_changes}")
 write(dispatcher_rel, dispatcher)
 
+# V38-B: bounded priority bursts for worker-result installation.
+# Urgent player edits still lead, but sustained edits cannot indefinitely defer
+# ordinary terrain meshes already waiting in the result queue.
+result_policy = r'''package net.minecraft.client.renderer.chunk;
+
+import java.util.ArrayDeque;
+import java.util.Iterator;
+
+/**
+ * Bounds consecutive urgent mesh installs without delaying urgent work when no normal result
+ * is waiting. The queue keeps its existing insertion order; this policy only chooses one
+ * normal result after a bounded burst of priority results.
+ */
+public final class WorkerResultInstallPolicy<T extends WorkerResultInstallPolicy.PriorityResult> {
+   public interface PriorityResult {
+      boolean isPriorityInstall();
+   }
+
+   public static final int DEFAULT_MAX_PRIORITY_BURST = 3;
+
+   private final int maxPriorityBurst;
+   private int consecutivePriorityResults;
+
+   public WorkerResultInstallPolicy(final int maxPriorityBurst) {
+      if (maxPriorityBurst < 1) {
+         throw new IllegalArgumentException("maxPriorityBurst must be at least one");
+      }
+      this.maxPriorityBurst = maxPriorityBurst;
+   }
+
+   public T poll(final ArrayDeque<T> queue) {
+      if (queue == null) {
+         throw new IllegalArgumentException("queue must not be null");
+      }
+      if (queue.isEmpty()) {
+         return null;
+      }
+
+      T selected = null;
+      if (this.consecutivePriorityResults >= this.maxPriorityBurst) {
+         Iterator<T> iterator = queue.iterator();
+         while (iterator.hasNext()) {
+            T candidate = iterator.next();
+            if (!candidate.isPriorityInstall()) {
+               iterator.remove();
+               selected = candidate;
+               break;
+            }
+         }
+      }
+
+      if (selected == null) {
+         selected = queue.pollFirst();
+      }
+      if (selected != null) {
+         if (selected.isPriorityInstall()) {
+            if (this.consecutivePriorityResults < this.maxPriorityBurst) {
+               ++this.consecutivePriorityResults;
+            }
+         } else {
+            this.consecutivePriorityResults = 0;
+         }
+      }
+      return selected;
+   }
+
+   public void reset() {
+      this.consecutivePriorityResults = 0;
+   }
+
+   public int consecutivePriorityResults() {
+      return this.consecutivePriorityResults;
+   }
+}
+'''
+policy_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/WorkerResultInstallPolicy.java"
+write(policy_rel, result_policy)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''   private final ArrayDeque<SectionRenderDispatcher.WorkerResult> workerResultQueue = new ArrayDeque<>();''',
+    '''   private final ArrayDeque<SectionRenderDispatcher.WorkerResult> workerResultQueue = new ArrayDeque<>();
+   private final WorkerResultInstallPolicy<SectionRenderDispatcher.WorkerResult> workerResultInstallPolicy =
+      new WorkerResultInstallPolicy<>(WorkerResultInstallPolicy.DEFAULT_MAX_PRIORITY_BURST);''',
+    "worker-result bounded install policy field",
+)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''   private static final class WorkerResult {
+      final int jobId;
+      final byte @Nullable [] blob;
+      final boolean error;
+      final @Nullable String message;
+
+      WorkerResult(final int jobId, final byte @Nullable [] blob, final boolean error, final @Nullable String message) {
+         this.jobId = jobId;
+         this.blob = blob;
+         this.error = error;
+         this.message = message;
+      }
+   }''',
+    '''   private static final class WorkerResult implements WorkerResultInstallPolicy.PriorityResult {
+      final int jobId;
+      final byte @Nullable [] blob;
+      final boolean error;
+      final @Nullable String message;
+      final boolean priority;
+
+      WorkerResult(final int jobId, final byte @Nullable [] blob, final boolean error,
+            final @Nullable String message, final boolean priority) {
+         this.jobId = jobId;
+         this.blob = blob;
+         this.error = error;
+         this.message = message;
+         this.priority = priority;
+      }
+
+      @Override
+      public boolean isPriorityInstall() {
+         return this.priority && !this.error;
+      }
+   }''',
+    "WorkerResult priority snapshot",
+)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''         SectionRenderDispatcher.WorkerResult result = new SectionRenderDispatcher.WorkerResult(jobId, blob, error, message);
+         SectionRenderDispatcher.RenderSection.CompileTask task = this.workerInFlight.get(jobId);
+         if (task != null && task.playerPriority()) {
+            this.workerResultQueue.addFirst(result);
+         } else {
+            this.workerResultQueue.addLast(result);
+         }''',
+    '''         SectionRenderDispatcher.RenderSection.CompileTask task = this.workerInFlight.get(jobId);
+         boolean priority = task != null && task.playerPriority();
+         SectionRenderDispatcher.WorkerResult result =
+            new SectionRenderDispatcher.WorkerResult(jobId, blob, error, message, priority);
+         if (priority) {
+            this.workerResultQueue.addFirst(result);
+         } else {
+            this.workerResultQueue.addLast(result);
+         }''',
+    "enqueue priority snapshot",
+)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''            if (!capped) {
+               wr = this.workerResultQueue.poll();
+            } else {''',
+    '''            if (!capped) {
+               wr = this.workerResultInstallPolicy.poll(this.workerResultQueue);
+            } else {''',
+    "bounded worker-result poll",
+)
+
+dispatcher = replace_once(
+    dispatcher,
+    '''      synchronized (this.workerResultQueue) {
+         this.workerResultQueue.clear();
+      }
+      if (this.meshReconstructBuffers != null) {''',
+    '''      synchronized (this.workerResultQueue) {
+         this.workerResultQueue.clear();
+         this.workerResultInstallPolicy.reset();
+      }
+      if (this.meshReconstructBuffers != null) {''',
+    "reset worker-result policy on dispose",
+)
+write(dispatcher_rel, dispatcher)
+
+# Compile/run an isolated deterministic test against the exact policy class written above.
+policy_test_rel = "tools/v37-gpu-upload-budget-tests/MeshResultInstallPolicyTest.java"
+policy_test = r'''import java.util.ArrayDeque;
+import net.minecraft.client.renderer.chunk.WorkerResultInstallPolicy;
+
+public final class MeshResultInstallPolicyTest {
+   private static final class Result implements WorkerResultInstallPolicy.PriorityResult {
+      final String label;
+      final boolean priority;
+      final boolean error;
+
+      Result(String label, boolean priority, boolean error) {
+         this.label = label;
+         this.priority = priority;
+         this.error = error;
+      }
+
+      @Override
+      public boolean isPriorityInstall() {
+         return this.priority && !this.error;
+      }
+   }
+
+   private static void check(boolean condition, String message) {
+      if (!condition) throw new AssertionError(message);
+   }
+
+   public static void main(String[] args) {
+      WorkerResultInstallPolicy<Result> policy = new WorkerResultInstallPolicy<>(3);
+      ArrayDeque<Result> queue = new ArrayDeque<>();
+      // Normal results arrive FIFO; player-priority results are pushed to the head.
+      queue.addLast(new Result("normal-oldest", false, false));
+      queue.addLast(new Result("normal-newest", false, false));
+      queue.addFirst(new Result("priority-3", true, false));
+      queue.addFirst(new Result("priority-2", true, false));
+      queue.addFirst(new Result("priority-1", true, false));
+      queue.addFirst(new Result("priority-error", true, true));
+
+      check(policy.poll(queue).label.equals("priority-error"),
+         "cheap error result is not counted as a successful urgent install");
+      check(policy.consecutivePriorityResults() == 0, "error result does not consume priority burst");
+      check(policy.poll(queue).label.equals("priority-1"), "first urgent result remains first");
+      check(policy.poll(queue).label.equals("priority-2"), "second urgent result remains ahead");
+      check(policy.poll(queue).label.equals("priority-3"), "third urgent result remains ahead");
+      check(policy.consecutivePriorityResults() == 3, "priority burst is capped at configured limit");
+      check(policy.poll(queue).label.equals("normal-oldest"),
+         "oldest normal result gets a turn after three urgent installs");
+      check(policy.consecutivePriorityResults() == 0, "normal install resets the urgent streak");
+      check(policy.poll(queue).label.equals("normal-newest"),
+         "normal result insertion order is preserved");
+
+      // Urgent work must still drain if no normal result is available.
+      ArrayDeque<Result> urgentOnly = new ArrayDeque<>();
+      urgentOnly.addFirst(new Result("urgent-5", true, false));
+      urgentOnly.addFirst(new Result("urgent-4", true, false));
+      urgentOnly.addFirst(new Result("urgent-3", true, false));
+      urgentOnly.addFirst(new Result("urgent-2", true, false));
+      urgentOnly.addFirst(new Result("urgent-1", true, false));
+      for (int i = 1; i <= 5; ++i) {
+         check(policy.poll(urgentOnly).label.equals("urgent-" + i),
+            "priority work does not stall when normal queue is empty");
+      }
+      check(urgentOnly.isEmpty(), "urgent-only queue drains completely");
+
+      // If a normal result appears after a long priority-only interval, it is selected immediately.
+      urgentOnly.addFirst(new Result("urgent-latest", true, false));
+      urgentOnly.addLast(new Result("normal-arrived", false, false));
+      check(policy.poll(urgentOnly).label.equals("normal-arrived"),
+         "a queued normal result is serviced immediately after a saturated priority streak");
+      check(policy.poll(urgentOnly).label.equals("urgent-latest"),
+         "urgent work resumes after the normal fairness slot");
+      policy.reset();
+      check(policy.consecutivePriorityResults() == 0, "dispose/reset clears scheduler state");
+      System.out.println("MeshResultInstallPolicyTest PASS maxPriorityBurst=3 starvationBounded=true");
+   }
+}
+'''
+write(policy_test_rel, policy_test)
+
+with tempfile.TemporaryDirectory(prefix="mesh-result-install-policy-") as temp_dir:
+    policy_source = ROOT / policy_rel
+    test_source = ROOT / policy_test_rel
+    subprocess.run(["javac", "-d", temp_dir, str(policy_source), str(test_source)], check=True)
+    subprocess.run(["java", "-cp", temp_dir, "MeshResultInstallPolicyTest"], check=True)
+
+
 
 # 4. Update the fake backend and tests to exercise real incremental state transitions.
 stub_rel = "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java"
@@ -1001,8 +1262,11 @@ assert "eaglerOldestPendingUploadAgeFrames()" in uber, "pending age telemetry mi
 assert "eaglerOldestPendingUploadBytes()" in uber, "oldest remaining-byte telemetry missing"
 assert "GPU_UPLOADS_PER_ARENA_TURN" in dispatcher, "six-lane upload fairness must be retained"
 assert "this.gpuUploadArenaCursor" in dispatcher, "rotating upload-lane start must be retained"
-print("V38 progressive upload source guards PASS")
+assert "WorkerResultInstallPolicy" in dispatcher, "bounded priority result installation policy missing"
+assert "DEFAULT_MAX_PRIORITY_BURST" in dispatcher, "bounded urgent install burst missing"
+assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset on dispose missing"
+print("V38 progressive upload and V38-B result fairness source guards PASS")
 '''
 write(guards_rel, guards)
 
-print("V38 progressive GPU uploads and regression tests applied.")
+print("V38 progressive GPU uploads and bounded worker-result fairness applied.")
