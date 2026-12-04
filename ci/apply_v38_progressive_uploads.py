@@ -481,8 +481,11 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
             if (allocationSize == 0L) {
                iterator.remove();
                this.freeAllocation(key);
-               runCallbackUnchecked(key, staged);
-               staged.close();
+               try {
+                  runCallbackUnchecked(key, staged);
+               } finally {
+                  staged.close();
+               }
                continue;
             }
 
