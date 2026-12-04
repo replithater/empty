@@ -176,7 +176,7 @@ async function runOne(browser, mode, repeat) {
 
   // Repeatable creative-flight segment into freshly generated terrain.
   await page.keyboard.down('w');
-  await page.keyboard.down(' '); // ascend while moving forward
+  await page.keyboard.down('Space'); // ascend while moving forward
   const segmentStart = Date.now();
   let turn = 0;
   while (Date.now() - segmentStart < MOVEMENT_MS) {
@@ -187,7 +187,7 @@ async function runOne(browser, mode, repeat) {
     await page.mouse.move(x, 450, { steps: 8 });
   }
   await page.keyboard.up('w').catch(() => {});
-  await page.keyboard.up(' ').catch(() => {});
+  await page.keyboard.up('Space').catch(() => {});
   const movementFrames = await getFrameSamples(page);
 
   const final = await getEnvironment(page);
