@@ -35,3 +35,8 @@ jobs:
             echo "===== $FILE ====="
             sed -n '1,260p' "$FILE"
           done
+      - name: Find worker lookup call sites
+        run: |
+          set -euo pipefail
+          PROJECT="handoff/V37-26.2-Handoff-20261202/SOURCE/project"
+          rg -n -C 2 "getCenterPaletteIndex|getPaletteIndex|getBlockState\\(|getBrightness\\(|getBlockTint\\(|getFluidState\\(" "$PROJECT/game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh" "$PROJECT/game/src/main/java/net/minecraft/client/renderer" | head -n 900
