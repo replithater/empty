@@ -891,8 +891,14 @@ worker_region = replace_once(
 worker_region = replace_once(
     worker_region,
     "int row = resolverRow(resolver);",
-    "int row = this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS);",
-    "use cached resolver row in worker tint lookup",
+    "int row = this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS, this.tintValues);",
+    "use cached resolver row and tint value array in worker tint lookup",
+)
+worker_region = replace_once(
+    worker_region,
+    "return this.snap.tints[row][cell];",
+    "return this.tintResolverRowCache.lastValues[cell];",
+    "read cached tint row without a two-dimensional array lookup",
 )
 worker_region = replace_once(
     worker_region,
@@ -2358,7 +2364,13 @@ assert "this.snap.blockStateIndices" not in worker_region, "state lookup still d
 assert "this.snap.blockLightNibbles" not in worker_region, "block-light lookup still dereferences snapshot array field"
 assert "this.snap.skyLightNibbles" not in worker_region, "sky-light lookup still dereferences snapshot array field"
 assert "this.snap.tints" not in worker_region, "tint lookup still dereferences snapshot array field"
-assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS)" in worker_region, "worker tint lookup must use cached resolver rows"
+assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS, this.tintValues)" in worker_region, "worker tint lookup must resolve and cache its row array"
+assert "return this.tintResolverRowCache.lastValues[cell];" in worker_region, "tint lookup must use the cached row array directly"
+assert "return this.tintValues[row][cell];" not in worker_region, "per-lookup two-dimensional tint row access remains"
+tint_resolver_cache = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintResolverRowCache.java").read_text()
+assert "int[] lastValues;" in tint_resolver_cache, "resolver cache must retain the last tint row array"
+assert "this.lastValues = row < 0 ? null : values[row];" in tint_resolver_cache, "row array must refresh with resolver identity changes"
+assert "this.lastValues = null;" in tint_resolver_cache, "reset must release cached tint row reference"
 assert "this.tintResolverRowCache.reset();" in worker_region, "worker resolver cache must reset on load and clear"
 assert "private static int resolverRow(" not in worker_region, "old four-way resolver identity chain remains"
 assert "BiomeColors.GRASS_COLOR_RESOLVER" in worker_region and "BiomeColors.WATER_COLOR_RESOLVER" in worker_region, "cached resolver order must include all four tint resolvers"
@@ -2679,6 +2691,7 @@ with tempfile.TemporaryDirectory(prefix="vertex-scatter-upload-policy-") as temp
     )
 print("V38-AL StagedVertexBuffer uploads one vertex slice directly with one GPU write and retains the multi-slice packed fallback.")
 print("V38-AM worker center-palette lookups reuse section origins precomputed during snapshot load.")
+print("V38-AO worker tint lookups reuse the resolved tint row array across consecutive resolver queries.")
 print("V38-AN worker region binds snapshot index, light, and tint arrays once per load and releases them on clear.")
 
 print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
