@@ -1008,23 +1008,37 @@ mesh_job_codec = replace_once(
 \t\t\tif (!sparseTints && (s.tints[r] == null || s.tints[r].length != SectionSnapshot.TINT_CELLS)) {""",
     "count each tint row into a scalar",
 )
-mesh_job_codec = replace_once(
-    mesh_job_codec,
-    """\t\t\tfor (int i = 0; i < s.tintMask[r].length; ++i) {
-\t\t\t\ttintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);
-\t\t\t}""",
-    """\t\t\tif (sparseTints) {
-\t\t\t\tint[] sparseRow = s.sparseTintValues[r];
-\t\t\t\tif (sparseRow == null || sparseRow.length > SectionSnapshot.TINT_CELLS) {
-\t\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] has an invalid length");
-\t\t\t\t}
-\t\t\t\ttintCount = sparseRow.length;
-\t\t\t} else {
-\t\t\t\tfor (int i = 0; i < s.tintMask[r].length; ++i) {
-\t\t\t\t\ttintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);
-\t\t\t\t}
-\t\t\t}""",
-    "reuse sparse row lengths for exact tint counts and keep dense mask counting",
+count_loop_pattern = re.compile(
+    r"(?m)^(?P<indent>\t*)for \(int i = 0; i < (?P<bound>[^;\n]+); \+\+i\) \{\n"
+    r"(?P=indent)\t+(?:tintCount|tintCounts\[r\]) \+= Integer\.bitCount\(s\.tintMask\[r\]\[i\] & 0xFF\);\n"
+    r"(?P=indent)\t+\}$"
+)
+count_loop_matches = list(count_loop_pattern.finditer(mesh_job_codec))
+if len(count_loop_matches) != 1:
+    nearby = [line for line in mesh_job_codec.splitlines() if "Integer.bitCount(s.tintMask[r][i]" in line]
+    raise SystemExit(f"sparse tint count loop: expected one bit-count loop, found {len(count_loop_matches)}; candidates={nearby}")
+count_loop_match = count_loop_matches[0]
+count_indent = count_loop_match.group("indent")
+count_inner = count_indent + "\t"
+count_deep = count_inner + "\t"
+count_loop_bound = count_loop_match.group("bound")
+count_loop_replacement = (
+    count_indent + "if (sparseTints) {\n"
+    + count_inner + "int[] sparseRow = s.sparseTintValues[r];\n"
+    + count_inner + "if (sparseRow == null || sparseRow.length > SectionSnapshot.TINT_CELLS) {\n"
+    + count_deep + 'throw new IllegalArgumentException("sparseTintValues[" + r + "] has an invalid length");\n'
+    + count_inner + "}\n"
+    + count_inner + "tintCount = sparseRow.length;\n"
+    + count_indent + "} else {\n"
+    + count_inner + f"for (int i = 0; i < {count_loop_bound}; ++i) {{\n"
+    + count_deep + "tintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);\n"
+    + count_inner + "}\n"
+    + count_indent + "}"
+)
+mesh_job_codec = (
+    mesh_job_codec[:count_loop_match.start()]
+    + count_loop_replacement
+    + mesh_job_codec[count_loop_match.end():]
 )
 mesh_job_codec = replace_once(
     mesh_job_codec,
