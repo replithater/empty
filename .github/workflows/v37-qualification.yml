@@ -228,6 +228,39 @@ jobs:
           OPTIMIZED="$ARTIFACTS/eaglercraft-26.2-v38-optimized.html"
           mkdir -p "$ARTIFACTS" qualification-logs gameplay-results
 
+          # Prefer Google's read-only Maven Central mirror ahead of Maven Central's
+          # rate-limited endpoint. Keep the Gradle Plugin Portal configured by the
+          # handoff settings for plugin marker resolution and use the mirror for
+          # plugin transitive dependencies, buildscript dependencies, and project deps.
+          INIT_GRADLE="$RUNNER_TEMP/v37-maven-central-mirror.init.gradle"
+          cat > "$INIT_GRADLE" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              maven {
+                name = 'GoogleMavenCentralMirror'
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+              }
+            }
+          }
+          gradle.beforeProject { project ->
+            project.buildscript.repositories {
+              maven {
+                name = 'GoogleMavenCentralMirror'
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+              }
+            }
+            project.repositories {
+              maven {
+                name = 'GoogleMavenCentralMirror'
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+              }
+            }
+          }
+          GRADLE
+          export GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }-I $INIT_GRADLE"
+          echo "Configured Google Maven Central mirror for Gradle plugin, buildscript, and project dependencies."
+          echo "Gradle init script: $INIT_GRADLE"
+
           # Maven Central intermittently rate-limits TeaVM metadata/artifacts. Preserve
           # every attempt log and use a longer bounded backoff; never retry non-429 errors.
           MAX_MAVEN_RETRY_ATTEMPTS=6
