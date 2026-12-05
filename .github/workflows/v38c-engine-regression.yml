@@ -159,6 +159,15 @@ jobs:
           grep -Fq "V38-AH SectionSnapshotBuilder advances X/Y/Z packed fields from one per-volume base with carry-safe wrap deltas" engine-results/v38-overlay.log
           grep -Fq "V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map" engine-results/v38-overlay.log
 
+      - name: Archive legacy V34 ownership tests before replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
+          mkdir -p engine-results/legacy-v34
+          cp "$HANDOFF/SOURCE/project/tools/v34-block-entity-tests/run-tests.sh" engine-results/legacy-v34/
+          cp "$HANDOFF/SOURCE/project/tools/v34-block-entity-tests/source-guards.py" engine-results/legacy-v34/
+
       - name: Run all V31-V37 source regression suites
         shell: bash
         run: |
