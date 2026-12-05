@@ -24,6 +24,7 @@ on:
       - engine/paired-benchmark-summary-pr43
       - engine/bounded-staged-upload-scan-pr44
       - engine/skip-prechecked-center-fluid-lookups
+      - engine/world-bounds-worker-fluid-fast-path
     paths:
       - ".github/workflows/v37-qualification.yml"
       - ".github/workflows/patch-v37-inline-epk.py"
@@ -47,7 +48,7 @@ permissions:
 
 concurrency:
   group: v37-qualification-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   qualify:
