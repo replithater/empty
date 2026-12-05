@@ -47,18 +47,18 @@ public final class StagedUploadQueueWalkPolicyTest {
       check(StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN == 128,
          "cancellation cleanup has a fixed per-turn work cap");
 
-      // A blocked head item rotates to the tail instead of forcing a scan of the backlog.
+      // A spent shared budget stops the walk without disturbing its next-turn start.
       ArrayDeque<String> queue = new ArrayDeque<>();
       queue.addLast("blocked");
       queue.addLast("ready-1");
       queue.addLast("ready-2");
       String blocked = queue.removeFirst();
       if (StagedUploadQueueWalkPolicy.shouldStopForBudget(0L, 4, 16)) {
-         queue.addLast(blocked);
+         queue.addFirst(blocked);
       }
-      check("ready-1".equals(queue.removeFirst()), "unvisited work stays at the queue head");
-      check("ready-2".equals(queue.removeFirst()), "unvisited work preserves FIFO order");
-      check("blocked".equals(queue.removeFirst()), "blocked work rotates behind unvisited work");
+      check("blocked".equals(queue.removeFirst()), "blocked work remains at the head for the next turn");
+      check("ready-1".equals(queue.removeFirst()), "unvisited work preserves FIFO order");
+      check("ready-2".equals(queue.removeFirst()), "the remaining backlog stays ordered");
 
       expectIllegalArgument(() -> StagedUploadQueueWalkPolicy.maxEntriesToVisit(-1, 1),
          "negative queue size must be rejected");
