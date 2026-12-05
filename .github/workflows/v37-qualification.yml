@@ -7,7 +7,9 @@ on:
       - ".github/workflows/v37-qualification.yml"
       - "ci/**"
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - engine/skip-bufferbuilder-noop-vertex-finalization
     paths:
       - ".github/workflows/v37-qualification.yml"
       - "ci/**"
@@ -127,10 +129,8 @@ jobs:
           git apply --directory="$PROJECT_REL" "$IMPORT_PATCH"
           git apply --check --directory="$PROJECT_REL" "$AUDIO_PATCH"
           git apply --directory="$PROJECT_REL" "$AUDIO_PATCH"
-          # V38 progressive chunk uploads: retain staging handles and the previous mesh
-          # across frames while a large replacement is copied in bounded slices.
-          python3 "$GITHUB_WORKSPACE/ci/apply_v38_progressive_uploads.py"
-          # Browser-only inventory probe; inactive unless the CDP test selects sp-inventory.
+          # Test-only browser probes; inert unless the CDP harness explicitly opts in.
+          # Keep the same probe in both baseline and optimized builds.
           python3 "$GITHUB_WORKSPACE/ci/apply_v38_gameplay_probe.py"
           grep -Fq 'import net.minecraft.client.renderer.block.BlockModelLighter;' "$SOURCE_FILE"
           if grep -Fq 'import net.minecraft.client.renderer.block.ModelBlockLighter;' "$SOURCE_FILE"; then
@@ -167,40 +167,78 @@ jobs:
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
           echo "Gameplay and FPS harness syntax checks passed."
 
-      - name: Build V37 standalone HTML using handoff script
+      - name: Build paired V37 baseline and V38 optimized standalone HTML
         shell: bash
         run: |
           set -euo pipefail
           HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
-          OUTPUT="$HANDOFF/SOURCE/project/artifacts/eaglercraft-26.2-v37.html"
+          PROJECT="$HANDOFF/SOURCE/project"
+          ARTIFACTS="$PROJECT/artifacts"
+          OUTPUT="$ARTIFACTS/eaglercraft-26.2-v37.html"
+          BASELINE="$ARTIFACTS/eaglercraft-26.2-v37-baseline.html"
+          OPTIMIZED="$ARTIFACTS/eaglercraft-26.2-v38-optimized.html"
+          mkdir -p "$ARTIFACTS" qualification-logs gameplay-results
+
+          # Phase A: pristine V37 renderer plus identical test-only browser instrumentation.
+          rm -f "$OUTPUT" "$BASELINE"
           set +e
-          bash "$HANDOFF/BUILD/build-standalone.sh" \
-            2>&1 | tee qualification-logs/full-build.log
-          BUILD_STATUS=${PIPESTATUS[0]}
+          bash "$HANDOFF/BUILD/build-standalone.sh" > qualification-logs/full-build-v37-baseline.log 2>&1
+          BUILD_STATUS=$?
           set -e
+          cat qualification-logs/full-build-v37-baseline.log
           if [ "$BUILD_STATUS" -ne 0 ]; then
-            if [ -s "$OUTPUT" ] && grep -Fq '[single-html] ERROR: lean standalone exceeded the 76 MB target' qualification-logs/full-build.log; then
-              SIZE="$(stat -c '%s' "$OUTPUT")"
-              echo "BUILD_STATUS=compiled-html-produced-size-policy-warning" | tee qualification-logs/build-status.txt
-              echo "HTML_BYTES=$SIZE" | tee -a qualification-logs/build-status.txt
-              echo "::warning::Standalone HTML was produced ($SIZE bytes), but the 76 MB size policy rejected it. Continuing to browser gameplay tests."
+            if [ -s "$OUTPUT" ] && grep -Fq '[single-html] ERROR: lean standalone exceeded the 76 MB target' qualification-logs/full-build-v37-baseline.log; then
+              echo "V37_BASELINE_BUILD_STATUS=size-policy-warning" | tee -a qualification-logs/build-status.txt
+              stat -c 'V37_BASELINE_HTML_BYTES=%s' "$OUTPUT" | tee -a qualification-logs/build-status.txt
+              echo "::warning::V37 baseline HTML was produced, but the 76 MB size policy rejected it."
             else
-              echo "::error::Standalone build failed before producing an acceptable output."
+              echo "::error::V37 baseline standalone build failed."
               exit "$BUILD_STATUS"
             fi
           else
-            echo "BUILD_STATUS=success" | tee qualification-logs/build-status.txt
-            stat -c 'HTML_BYTES=%s' "$OUTPUT" | tee -a qualification-logs/build-status.txt
+            echo "V37_BASELINE_BUILD_STATUS=success" | tee -a qualification-logs/build-status.txt
+            stat -c 'V37_BASELINE_HTML_BYTES=%s' "$OUTPUT" | tee -a qualification-logs/build-status.txt
           fi
-
-      - name: Patch inline EPK requests for the local browser test
-        run: |
-          set -euo pipefail
-          HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
-          OUTPUT="$HANDOFF/SOURCE/project/artifacts/eaglercraft-26.2-v37.html"
           test -s "$OUTPUT"
           python3 .github/workflows/patch-v37-inline-epk.py "$OUTPUT" \
-            2>&1 | tee qualification-logs/inline-epk-browser-patch.log
+            2>&1 | tee qualification-logs/inline-epk-v37-baseline.log
+          cp "$OUTPUT" "$BASELINE"
+
+          # Phase B: apply the complete V38 renderer/worker/upload overlay on the same source.
+          python3 "$GITHUB_WORKSPACE/ci/apply_v38_progressive_uploads.py" \
+            2>&1 | tee qualification-logs/v38-overlay-apply.log
+          (
+            cd "$PROJECT"
+            ./gradlew --no-daemon clean
+          ) 2>&1 | tee qualification-logs/v38-clean.log
+          bash "$HANDOFF/BUILD/run-source-tests.sh" \
+            2>&1 | tee qualification-logs/source-tests-v38-overlay.log
+
+          # Phase C: compile the optimized renderer from clean outputs.
+          rm -f "$OUTPUT" "$OPTIMIZED"
+          set +e
+          bash "$HANDOFF/BUILD/build-standalone.sh" > qualification-logs/full-build-v38-optimized.log 2>&1
+          BUILD_STATUS=$?
+          set -e
+          cat qualification-logs/full-build-v38-optimized.log
+          if [ "$BUILD_STATUS" -ne 0 ]; then
+            if [ -s "$OUTPUT" ] && grep -Fq '[single-html] ERROR: lean standalone exceeded the 76 MB target' qualification-logs/full-build-v38-optimized.log; then
+              echo "V38_OPTIMIZED_BUILD_STATUS=size-policy-warning" | tee -a qualification-logs/build-status.txt
+              stat -c 'V38_OPTIMIZED_HTML_BYTES=%s' "$OUTPUT" | tee -a qualification-logs/build-status.txt
+              echo "::warning::V38 optimized HTML was produced, but the 76 MB size policy rejected it."
+            else
+              echo "::error::V38 optimized standalone build failed."
+              exit "$BUILD_STATUS"
+            fi
+          else
+            echo "V38_OPTIMIZED_BUILD_STATUS=success" | tee -a qualification-logs/build-status.txt
+            stat -c 'V38_OPTIMIZED_HTML_BYTES=%s' "$OUTPUT" | tee -a qualification-logs/build-status.txt
+          fi
+          test -s "$OUTPUT"
+          python3 .github/workflows/patch-v37-inline-epk.py "$OUTPUT" \
+            2>&1 | tee qualification-logs/inline-epk-v38-optimized.log
+          cp "$OUTPUT" "$OPTIMIZED"
+          sha256sum "$BASELINE" "$OPTIMIZED" | tee qualification-logs/paired-html-sha256.txt
 
       - name: Install Playwright Chromium
         run: |
@@ -217,12 +255,13 @@ jobs:
             > qualification-logs/gameplay-http-server.log 2>&1 &
           echo $! > qualification-logs/gameplay-http-server.pid
           for n in $(seq 1 45); do
-            if curl -fsS http://127.0.0.1:4173/eaglercraft-26.2-v37.html >/dev/null; then
+            if curl -fsS http://127.0.0.1:4173/eaglercraft-26.2-v37-baseline.html >/dev/null \
+              && curl -fsS http://127.0.0.1:4173/eaglercraft-26.2-v38-optimized.html >/dev/null; then
               exit 0
             fi
             sleep 1
           done
-          echo "::error::Built V37 HTML was not served locally."
+          echo "::error::Both V37 baseline and V38 optimized HTML files must be served locally."
           exit 1
 
       - name: Run inventory, crafting, stacking, and block-placement gameplay tests
@@ -231,16 +270,20 @@ jobs:
           set -euo pipefail
           HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
           mkdir -p gameplay-results
-          V37_HTML="$HANDOFF/SOURCE/project/artifacts/eaglercraft-26.2-v37.html" \
+          V37_HTML="$HANDOFF/SOURCE/project/artifacts/eaglercraft-26.2-v38-optimized.html" \
             node "$GITHUB_WORKSPACE/ci/v37-gameplay-inventory.mjs" \
             2>&1 | tee gameplay-results/gameplay-inventory.log
 
-      - name: Run repeatable eight-chunk mesh-worker FPS A/B
+      - name: Run alternating paired V37/V38 eight-chunk renderer A/B
+        if: always()
         continue-on-error: true
-        timeout-minutes: 90
+        timeout-minutes: 180
         env:
-          V37_HTML: handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37.html
-          V37_BENCH_OUT: gameplay-results/fps-eight-chunk-ab.json
+          V37_BENCH_BASELINE_HTML: handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37-baseline.html
+          V38_BENCH_OPTIMIZED_HTML: handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v38-optimized.html
+          V37_BENCH_OUT: gameplay-results/fps-v37-v38-paired.json
+          V37_BENCH_CSV_OUT: gameplay-results/fps-v37-v38-paired.csv
+          V37_BENCH_PAIRS_CSV_OUT: gameplay-results/fps-v37-v38-paired-summary.csv
           V37_BENCH_REPEATS: "3"
           V37_BENCH_WARMUP_MS: "60000"
           V37_BENCH_STATIONARY_MS: "45000"
@@ -248,22 +291,16 @@ jobs:
         run: |
           set -euo pipefail
           node ci/v37-fps-eight-chunk-ab.mjs \
-            2>&1 | tee gameplay-results/fps-eight-chunk-ab.log
+            2>&1 | tee gameplay-results/fps-v37-v38-paired.log
 
       - name: Record artifact hashes and qualification boundary
-        if: success()
+        if: always()
         run: |
           set -euo pipefail
           HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
-          OUTPUT="$HANDOFF/SOURCE/project/artifacts/eaglercraft-26.2-v37.html"
-          test -s "$OUTPUT"
-          sha256sum "$OUTPUT" | tee qualification-logs/artifact-sha256.txt
-          if [ -s "$HANDOFF/SOURCE/project/eaglercraft-26.2-optional-music.zip" ]; then
-            sha256sum "$HANDOFF/SOURCE/project/eaglercraft-26.2-optional-music.zip" \
-              | tee qualification-logs/optional-music-pack-sha256.txt
-          fi
-          cp "$HANDOFF/SOURCE/project/.ci-audio/official-audio-object-manifest.tsv" \
-            qualification-logs/official-audio-object-manifest.tsv
+          ARTIFACTS="$HANDOFF/SOURCE/project/artifacts"
+          BASELINE="$ARTIFACTS/eaglercraft-26.2-v37-baseline.html"
+          OPTIMIZED="$ARTIFACTS/eaglercraft-26.2-v38-optimized.html"
           {
             echo "Source archive SHA-256: 73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
             echo "Git commit: $GITHUB_SHA"
@@ -273,16 +310,26 @@ jobs:
             echo "Build script: BUILD/build-standalone.sh"
             echo "CI compiler patch: ci/patches/v37-fix-mesh-worker-block-model-lighter-import.patch"
             echo "CI audio-packaging patch: ci/patches/v37-add-audio-epk-tasks.patch"
-            echo "V38 progressive upload overlay: ci/apply_v38_progressive_uploads.py"
-            echo "V38 gameplay probe overlay: ci/apply_v38_gameplay_probe.py (active only in sp-inventory browser QA)"
-            echo "Gameplay browser test: ci/v37-gameplay-inventory.mjs"
-            echo "FPS A/B harness: ci/v37-fps-eight-chunk-ab.mjs (nomesh, one worker, two workers, adaptive; 3 repeats)"
-            cat "$GITHUB_WORKSPACE/qualification-logs/build-status.txt"
+            echo "V37 baseline: original V37 renderer plus identical test-only browser instrumentation"
+            echo "V38 optimized: same V37 handoff plus the complete V38 source overlay"
+            echo "Gameplay probe is applied identically to both renderer artifacts"
+            echo "FPS harness alternates baseline/optimized in one browser process across nomesh, one worker, two workers and adaptive (3 repeats per mode)"
+            echo "Baseline HTML available: $([ -s "$BASELINE" ] && echo yes || echo no)"
+            echo "Optimized HTML available: $([ -s "$OPTIMIZED" ] && echo yes || echo no)"
+            if [ -s "$BASELINE" ] && [ -s "$OPTIMIZED" ]; then
+              sha256sum "$BASELINE" "$OPTIMIZED"
+            fi
+            if [ -s "$HANDOFF/SOURCE/project/eaglercraft-26.2-optional-music.zip" ]; then
+              sha256sum "$HANDOFF/SOURCE/project/eaglercraft-26.2-optional-music.zip"
+            fi
+            if [ -s "$HANDOFF/SOURCE/project/.ci-audio/official-audio-object-manifest.tsv" ]; then
+              cp "$HANDOFF/SOURCE/project/.ci-audio/official-audio-object-manifest.tsv" qualification-logs/official-audio-object-manifest.tsv
+            fi
+            cat "$GITHUB_WORKSPACE/qualification-logs/build-status.txt" 2>/dev/null || true
             echo "Official audio asset-index SHA-1: 49da57a9512de46382d2fe4b68af047fea7a16f9"
-            cat "$GITHUB_WORKSPACE/qualification-logs/official-audio-inputs.json"
-            echo "Gameplay/browser qualification: inventory, crafting, and placement assertions run by ci/v37-gameplay-inventory.mjs"
-            echo "FPS A/B: compare runner-only measurements from gameplay-results/fps-eight-chunk-ab.json"
-            echo "FPS hardware claim: NOT MADE; GitHub Actions uses SwiftShader, target-device GPU testing remains required"
+            cat "$GITHUB_WORKSPACE/qualification-logs/official-audio-inputs.json" 2>/dev/null || true
+            echo "Paired FPS results: gameplay-results/fps-v37-v38-paired.json and .csv"
+            echo "Performance boundary: GitHub Actions SwiftShader comparisons are same-runner evidence, not physical-GPU FPS claims"
           } > qualification-logs/build-metadata.txt
 
       - name: Upload V37 build and qualification logs
@@ -291,7 +338,8 @@ jobs:
         with:
           name: v37-qualification-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
-            handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37.html
+            handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37-baseline.html
+            handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v38-optimized.html
             handoff/V37-26.2-Handoff-20261202/SOURCE/project/eaglercraft-26.2-optional-music.zip
             qualification-logs/
             gameplay-results/
