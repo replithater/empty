@@ -146,26 +146,48 @@ jobs:
           PROJECT="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202/SOURCE/project"
           mkdir -p "$SMOKE"
           cat > "$SMOKE/settings.gradle" <<'EOF'
+          plugins {
+              id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+          }
           rootProject.name = 'gradle-mirror-smoke'
           EOF
           cat > "$SMOKE/build.gradle" <<'EOF'
           def capturedRepositories = repositories
+          configurations {
+              teavmMirrorProbe
+          }
+          repositories {
+              mavenCentral()
+          }
+          dependencies {
+              teavmMirrorProbe('org.teavm:teavm-core:0.13.0') {
+                  transitive = false
+              }
+          }
           tasks.register('verifyMirrorOrder') {
               doLast {
                   def names = capturedRepositories.collect { it.name }
                   if (names.isEmpty() || names.first() != 'GoogleMavenCentralMirror') {
                       throw new GradleException("Google Maven Central mirror is not first: " + names)
                   }
+                  def teavmCore = configurations.teavmMirrorProbe.singleFile
+                  if (!teavmCore.isFile() || teavmCore.length() == 0) {
+                      throw new GradleException("TeaVM core probe artifact is missing or empty")
+                  }
                   println("[ci-maven-mirror-smoke] firstProjectRepository=GoogleMavenCentralMirror")
+                  println("[ci-maven-mirror-smoke] teavmCoreBytes=" + teavmCore.length())
               }
           }
           EOF
           (
             cd "$PROJECT"
-            ./gradlew --no-daemon --project-dir "$SMOKE" verifyMirrorOrder
+            ./gradlew --no-daemon --info --project-dir "$SMOKE" verifyMirrorOrder
           ) 2>&1 | tee qualification-logs/gradle-mirror-smoke.log
           grep -Fq "[ci-maven-mirror] prioritized Google Maven Central mirror for pluginManagement" qualification-logs/gradle-mirror-smoke.log
           grep -Fq "[ci-maven-mirror-smoke] firstProjectRepository=GoogleMavenCentralMirror" qualification-logs/gradle-mirror-smoke.log
+          grep -Fq "[ci-maven-mirror-smoke] teavmCoreBytes=" qualification-logs/gradle-mirror-smoke.log
+          grep -Fq "maven-central.storage-download.googleapis.com/maven2/org/teavm/teavm-core/0.13.0" qualification-logs/gradle-mirror-smoke.log
+          grep -Fq "org.gradle.toolchains.foojay-resolver-convention" qualification-logs/gradle-mirror-smoke.log
 
       - name: Verify 54,123-entry project manifest
         run: |
