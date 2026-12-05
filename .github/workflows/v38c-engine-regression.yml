@@ -7,7 +7,9 @@ on:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
   pull_request:
-    branches: ["engine/chunk-result-install-fairness"]
+    branches:
+      - "engine/chunk-result-install-fairness"
+      - "engine/staged-upload-round-robin"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
