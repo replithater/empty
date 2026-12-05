@@ -63,6 +63,16 @@ jobs:
           grep -Fq "dragAcrossSlots() requires integer menu-slot indices" ci/v37-gameplay-inventory.mjs
           grep -Fq "Dirt source disappeared before moving into the main inventory" ci/v37-gameplay-inventory.mjs
 
+      - name: Keep long qualification runs from being cancelled
+        run: |
+          set -euo pipefail
+          grep -Eq '^[[:space:]]+group: v37-qualification-.*github[.]ref' .github/workflows/v37-qualification.yml
+          grep -Fq 'cancel-in-progress: false' .github/workflows/v37-qualification.yml
+          if grep -Fq 'cancel-in-progress: true' .github/workflows/v37-qualification.yml; then
+            echo "::error::A new commit must not cancel an active long qualification run."
+            exit 1
+          fi
+
       - name: Verify bounded Maven retry and diagnostic logging
         run: |
           set -euo pipefail
