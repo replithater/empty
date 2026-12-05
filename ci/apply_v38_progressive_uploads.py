@@ -879,6 +879,72 @@ mesh_result_codec = replace_once(
 )
 write(mesh_result_codec_rel, mesh_result_codec)
 
+# V38-O: the codec has exactly four tint resolver rows; hold their bit counts in
+# primitive locals rather than allocating a four-element int[] for every worker job.
+mesh_job_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java"
+mesh_job_codec = read(mesh_job_codec_rel)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "\t\tint[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];",
+    "\t\tint tintCount0 = 0;\n\t\tint tintCount1 = 0;\n\t\tint tintCount2 = 0;\n\t\tint tintCount3 = 0;",
+    "replace per-job tint count array with four scalar counters",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    """\t\tfor (int r = 0; r < SectionSnapshot.TINT_RESOLVER_COUNT; ++r) {
+\t\t\tif (!sparseTints && (s.tints[r] == null || s.tints[r].length != SectionSnapshot.TINT_CELLS)) {""",
+    """\t\tfor (int r = 0; r < SectionSnapshot.TINT_RESOLVER_COUNT; ++r) {
+\t\t\tint tintCount = 0;
+\t\t\tif (!sparseTints && (s.tints[r] == null || s.tints[r].length != SectionSnapshot.TINT_CELLS)) {""",
+    "count each tint row into a scalar",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "\t\t\t\ttintCounts[r] += Integer.bitCount(s.tintMask[r][i] & 0xFF);",
+    "\t\t\t\ttintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);",
+    "accumulate mask bits without a count array",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    """\t\t\tif (sparseTints && (s.sparseTintValues[r] == null || s.sparseTintValues[r].length != tintCounts[r])) {""",
+    """\t\t\tif (r == 0) {
+\t\t\t\ttintCount0 = tintCount;
+\t\t\t} else if (r == 1) {
+\t\t\t\ttintCount1 = tintCount;
+\t\t\t} else if (r == 2) {
+\t\t\t\ttintCount2 = tintCount;
+\t\t\t} else if (r == 3) {
+\t\t\t\ttintCount3 = tintCount;
+\t\t\t} else {
+\t\t\t\tthrow new IllegalStateException("unsupported tint resolver count " + SectionSnapshot.TINT_RESOLVER_COUNT);
+\t\t\t}
+\t\t\tif (sparseTints && (s.sparseTintValues[r] == null || s.sparseTintValues[r].length != tintCount)) {""",
+    "store and validate each fixed tint row count",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    """\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must be " + tintCounts[r] + " values");""",
+    """\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must be " + tintCount + " values");""",
+    "update sparse tint validation message to scalar count",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    """\t\tfor (int r = 0; r < SectionSnapshot.TINT_RESOLVER_COUNT; ++r) {
+\t\t\ttotal += tintCounts[r] << 2;
+\t\t}""",
+    """\t\ttotal += (tintCount0 + tintCount1 + tintCount2 + tintCount3) << 2;""",
+    "sum scalar tint value counts for exact output allocation",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "\t\t\tbuf.putShort((short) tintCounts[r]);",
+    "\t\t\tint rowTintCount = r == 0 ? tintCount0 : r == 1 ? tintCount1 : r == 2 ? tintCount2 : tintCount3;\n\t\t\tbuf.putShort((short) rowTintCount);",
+    "write scalar tint count into row header",
+)
+if "tintCounts[" in mesh_job_codec:
+    raise SystemExit("legacy tintCounts array reference remains after scalar conversion")
+write(mesh_job_codec_rel, mesh_job_codec)
+
 # Compile/run exact short/int index sequence tests for both native and ByteBuffer writers.
 subprocess.run(
     ["python3", str(Path(__file__).resolve().parent / "test_v38_mesh_sort_index_writer.py")],
@@ -1614,6 +1680,8 @@ uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
+mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
+section_snapshot = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
 
 assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
@@ -1646,6 +1714,14 @@ assert "MeshData[] meshes = new MeshData[LAYERS.length]" not in mesh_result_code
 assert "ByteBuffer[] vertexBuffers = new ByteBuffer[LAYERS.length]" not in mesh_result_codec, "temporary vertex view array remains in result encoding"
 assert "mesh.vertexBufferSlice().size()" in mesh_result_codec, "result sizing must use the existing vertex result length"
 assert "putBuffer(out, pos, mesh.vertexBuffer())" in mesh_result_codec, "result encoding must create the vertex view only in the write pass"
+assert "int[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT]" not in mesh_job_codec, "per-job tint count scratch array remains"
+assert "int tintCount0 = 0;" in mesh_job_codec and "int tintCount3 = 0;" in mesh_job_codec, "four scalar tint counters must be present"
+assert "Integer.bitCount(s.tintMask[r][i] & 0xFF)" in mesh_job_codec, "tint mask validation must remain enabled"
+assert "s.sparseTintValues[r].length != tintCount" in mesh_job_codec, "sparse tint value count must still match the mask"
+assert "(tintCount0 + tintCount1 + tintCount2 + tintCount3) << 2" in mesh_job_codec, "exact job byte allocation must include every tint row"
+assert "tintCounts[" not in mesh_job_codec, "legacy tint-count array reference remains after scalar conversion"
+assert "rowTintCount" in mesh_job_codec and "buf.putShort((short) rowTintCount)" in mesh_job_codec, "row header must be written from the scalar count"
+assert "TINT_RESOLVER_COUNT = 4" in section_snapshot, "scalar tint-count storage requires exactly four resolver rows"
 assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
 coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
 job_encode = dispatcher.index("jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;")
@@ -1724,4 +1800,6 @@ print("V38-K translucent quad indices now use allocation-free primitive writers.
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
+print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
+print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
