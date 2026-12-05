@@ -1155,7 +1155,8 @@ snapshot_builder = replace_once(
     snapshot_builder,
     "final TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();",
     """final TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();
-		final TintCellCursor tintCellCursor = new TintCellCursor();""",
+		final TintCellCursor tintCellCursor = new TintCellCursor();
+		final int[] sparseTintValueCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];""",
     "add reusable tint-cell cursor to scratch",
 )
 snapshot_builder = replace_once(
