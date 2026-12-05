@@ -68,7 +68,7 @@ public final class SparseTintRowBufferTest {
 
         boolean countMismatchRejected = false;
         try {
-            TintMaskValueWriter.writePresentValues(ByteBuffer.allocate(Integer.BYTES),
+            TintMaskValueWriter.writePresentValues(ByteBuffer.allocate(2 * Integer.BYTES),
                     mask, capacityRow, 2, true, 5832);
         } catch (IllegalArgumentException expected) {
             countMismatchRejected = true;
