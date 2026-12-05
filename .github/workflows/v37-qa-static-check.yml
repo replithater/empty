@@ -89,6 +89,12 @@ jobs:
           python3 -m py_compile ci/test_v38_tint_mask_value_writer.py
           python3 ci/test_v38_tint_mask_value_writer.py
 
+      - name: Compile and run V38 worker tint resolver row cache regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_tint_resolver_row_cache.py
+          python3 ci/test_v38_tint_resolver_row_cache.py
+
       - name: Verify required gameplay and benchmark cases remain present
         run: |
           set -euo pipefail
@@ -115,6 +121,7 @@ jobs:
           grep -Fq "VolumeCellBoundsTest PASS" ci/engine/VolumeCellBoundsTest.java
           grep -Fq "TintMaskIdempotenceTest PASS" ci/engine/TintMaskIdempotenceTest.java
           grep -Fq "TintMaskValueWriterTest PASS" ci/engine/TintMaskValueWriterTest.java
+          grep -Fq "TintResolverRowCacheTest PASS" ci/engine/TintResolverRowCacheTest.java
           grep -Fq "meshworkers=1" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "meshworkers=2" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "'nomesh'" ci/v37-fps-eight-chunk-ab.mjs
