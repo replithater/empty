@@ -807,7 +807,7 @@ dispatcher = replace_once(
       new WorkerResultInstallPolicy<>(WorkerResultInstallPolicy.DEFAULT_MAX_PRIORITY_BURST);''',
     "constant-time worker-result lanes field",
 )
-dispatcher = dispatcher.replace("import java.util.ArrayDeque;\\n", "")
+dispatcher = dispatcher.replace("import java.util.ArrayDeque;" + chr(10), "")
 
 dispatcher = replace_once(
     dispatcher,
