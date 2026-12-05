@@ -1010,7 +1010,7 @@ mesh_job_codec = replace_once(
 )
 mesh_job_codec = replace_once(
     mesh_job_codec,
-    """\t\t\tfor (int i = 0; i < SectionSnapshot.TINT_MASK_BYTES; ++i) {
+    """\t\t\tfor (int i = 0; i < s.tintMask[r].length; ++i) {
 \t\t\t\ttintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);
 \t\t\t}""",
     """\t\t\tif (sparseTints) {
@@ -1020,7 +1020,7 @@ mesh_job_codec = replace_once(
 \t\t\t\t}
 \t\t\t\ttintCount = sparseRow.length;
 \t\t\t} else {
-\t\t\t\tfor (int i = 0; i < SectionSnapshot.TINT_MASK_BYTES; ++i) {
+\t\t\t\tfor (int i = 0; i < s.tintMask[r].length; ++i) {
 \t\t\t\t\ttintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);
 \t\t\t\t}
 \t\t\t}""",
