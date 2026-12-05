@@ -1590,6 +1590,20 @@ snapshot_build_start = snapshot_builder.index("public static SectionSnapshot bui
 snapshot_build_end = snapshot_builder.index("static int[] captureTintValues(", snapshot_build_start)
 snapshot_build_method = snapshot_builder[snapshot_build_start:snapshot_build_end]
 assert "getFluidState()" not in snapshot_build_method, "per-cell fluid query remains after the fluidless-section gate"
+assert "Fluids.WATER" not in snapshot_build_method, "water tint check remains in the worker-only snapshot build loop"
+assert "for (byte[] mask : this.tintMask)" in snapshot_builder and "Arrays.fill(mask, (byte) 0)" in snapshot_builder, "tint masks must still reset before the water row stays empty"
+fluid_gate = dispatcher.index("if (SectionSnapshotBuilder.sectionHasFluid(this.region, sx, sy, sz))")
+snapshot_build_call = dispatcher.index("SectionSnapshot snapshot = SectionSnapshotBuilder.build(")
+assert fluid_gate < snapshot_build_call, "fluid gate must remain before snapshot building"
+build_call_sites = []
+for source_file in (root / "game/src/main/java").rglob("*.java"):
+    if "SectionSnapshotBuilder.build(" in source_file.read_text():
+        build_call_sites.append(source_file)
+assert len(build_call_sites) == 1 and build_call_sites[0].name == "SectionRenderDispatcher.java", "snapshot builder gained a caller outside the prechecked worker dispatch path"
+snapshot_build_start = snapshot_builder.index("public static SectionSnapshot build(")
+snapshot_build_end = snapshot_builder.index("static int[] captureTintValues(", snapshot_build_start)
+snapshot_build_method = snapshot_builder[snapshot_build_start:snapshot_build_end]
+assert "getFluidState()" not in snapshot_build_method, "per-cell fluid query remains after the fluidless-section gate"
 assert "Fluids.WATER" not in snapshot_build_method, "water tint mask is redundantly checked inside worker snapshot building"
 assert "for (byte[] mask : this.tintMask)" in snapshot_builder and "Arrays.fill(mask, (byte) 0)" in snapshot_builder, "tint masks must still be cleared before the water row is left empty"
 fluid_gate = dispatcher.index("if (SectionSnapshotBuilder.sectionHasFluid(this.region, sx, sy, sz))")
@@ -1647,4 +1661,5 @@ print("V38-H consecutive block-state tint-source cache applied.")
 print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
 print("V38-K translucent quad indices now use allocation-free primitive writers.")
+print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
