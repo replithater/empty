@@ -779,6 +779,67 @@ new_record = '''   private static final class StagedAllocationEntry<T> implement
 uber = replace_once(uber, old_record, new_record, "mutable progressive upload record")
 write(uber_rel, uber)
 
+# V38-K: avoid one MutableLong + IntConsumer lambda per translucent quad-sort result.
+engine_source_dir = Path(__file__).resolve().parent / "engine"
+mesh_index_writer_rel = "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java"
+mesh_index_writer_source = (engine_source_dir / "MeshSortIndexWriter.java").read_text()
+write(mesh_index_writer_rel, mesh_index_writer_source)
+
+mesh_data_rel = "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java"
+mesh_data = read(mesh_data_rel)
+mesh_data = replace_once(
+    mesh_data,
+    """         writeIndices(startIndices, this.indexWriter(pointer, this.indexType));
+         return target.build();""",
+    """         MeshSortIndexWriter.writeToNative(pointer, startIndices, this.indexType == IndexType.INT);
+         return target.build();""",
+    "write native quad indices with primitive cursor loops",
+)
+mesh_data = replace_once(
+    mesh_data,
+    """         IntConsumer output = switch (this.indexType) {
+            case SHORT -> value -> target.putShort((short)value);
+            case INT -> target::putInt;
+         };
+         writeIndices(sorting.sort(this.centroids), output);""",
+    """         MeshSortIndexWriter.writeToBuffer(target, sorting.sort(this.centroids),
+               this.indexType == IndexType.INT);""",
+    "write ByteBuffer quad indices with primitive loops",
+)
+mesh_data = replace_once(
+    mesh_data,
+    """      private static void writeIndices(final int[] startIndices, final IntConsumer output) {
+         for (int startIndex : startIndices) {
+            output.accept(startIndex * 4 + 0);
+            output.accept(startIndex * 4 + 1);
+            output.accept(startIndex * 4 + 2);
+            output.accept(startIndex * 4 + 2);
+            output.accept(startIndex * 4 + 3);
+            output.accept(startIndex * 4 + 0);
+         }
+      }
+
+      private IntConsumer indexWriter(final long pointer, final IndexType indexType) {
+         MutableLong nextIndex = new MutableLong(pointer);
+
+         return switch (indexType) {
+            case SHORT -> value -> MemoryUtil.memPutShort(nextIndex.getAndAdd(2L), (short)value);
+            case INT -> value -> MemoryUtil.memPutInt(nextIndex.getAndAdd(4L), value);
+         };
+      }""",
+    "",
+    "remove per-sort IntConsumer and MutableLong index writer",
+)
+mesh_data = mesh_data.replace("import it.unimi.dsi.fastutil.ints.IntConsumer;\n", "")
+mesh_data = mesh_data.replace("import org.apache.commons.lang3.mutable.MutableLong;\n", "")
+write(mesh_data_rel, mesh_data)
+
+# Compile/run exact short/int index sequence tests for both native and ByteBuffer writers.
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_mesh_sort_index_writer.py")],
+    check=True,
+)
+
 # Bound each render-layer lane's turn so a solid-layer backlog cannot monopolize
 # the shared per-frame copy allowance before cutout/translucent lanes are visited.
 dispatcher_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java"
@@ -1478,6 +1539,7 @@ budget = (root / "game/src/main/java/com/mojang/blaze3d/vertex/GpuUploadBudget.j
 staging = (root / "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text()
 uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java").read_text()
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
+mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
 
 assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
@@ -1501,6 +1563,12 @@ assert "DEFAULT_MAX_PRIORITY_BURST" in dispatcher, "bounded urgent install burst
 assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset on dispose missing"
 assert "workerResultQueue" not in dispatcher, "legacy scanning result deque must be removed"
 assert "workerResultInstallPolicy.pollError()" in dispatcher, "over-budget error path must use O(1) error lane"
+assert "MeshSortIndexWriter.writeToNative(pointer, startIndices, this.indexType == IndexType.INT);" in mesh_data, "native quad index output must use primitive writer"
+assert "MeshSortIndexWriter.writeToBuffer(target, sorting.sort(this.centroids)," in mesh_data, "ByteBuffer quad index output must use primitive writer"
+assert "MutableLong" not in mesh_data, "per-sort mutable-long allocation remains"
+assert "IntConsumer" not in mesh_data, "per-index consumer lambda remains"
+assert "indexWriter(" not in mesh_data and "writeIndices(" not in mesh_data, "legacy callback-based index writer remains"
+assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
 coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
 job_encode = dispatcher.index("jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;")
 assert coverage_check < job_encode, "table coverage must be established before allocating the encoded job blob"
@@ -1553,3 +1621,4 @@ print("V38 per-state tint metadata cache applied; resolver rows and offsets are 
 print("V38-H consecutive block-state tint-source cache applied.")
 print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
+print("V38-K translucent quad indices now use allocation-free primitive writers.")
