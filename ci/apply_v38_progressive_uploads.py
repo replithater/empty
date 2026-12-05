@@ -1007,6 +1007,23 @@ write(tint_cursor_rel, tint_cursor_source)
 
 snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java"
 snapshot_builder = read(snapshot_builder_rel)
+# V38-L: the only production caller runs sectionHasFluid() before build(); workerable
+# snapshots therefore contain no fluids, so do not re-query fluid state for every center cell.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\t\t\tif (state.getFluidState().getType().isSame(Fluids.WATER)) {
+\t\t\t\t\tmarkTintCell(tintMask[SectionSnapshot.TINT_WATER], cell);
+\t\t\t\t}""",
+    "",
+    "remove per-cell water test after fluidless-section gate",
+)
+snapshot_builder = snapshot_builder.replace("import net.minecraft.world.level.material.Fluids;\\n", "")
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "Arrays.fill(this.skyLight, (byte) 0);",
+    "Arrays.fill(this.skyLight, (byte) 0);",
+    "retain light initialization while removing redundant fluid scan",
+)
 snapshot_builder = replace_once(
     snapshot_builder,
     "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];",
@@ -1575,6 +1592,20 @@ assert coverage_check < job_encode, "table coverage must be established before a
 assert "jobBytes = MeshJobCodec.encode(snapshot);" not in dispatcher, "unconditional snapshot serialization remains on inline fallback path"
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
+snapshot_build_start = snapshot_builder.index("public static SectionSnapshot build(")
+snapshot_build_end = snapshot_builder.index("static int[] captureTintValues(", snapshot_build_start)
+snapshot_build_method = snapshot_builder[snapshot_build_start:snapshot_build_end]
+assert "getFluidState()" not in snapshot_build_method, "per-cell fluid query remains after the fluidless-section gate"
+assert "Fluids.WATER" not in snapshot_build_method, "water tint mask is redundantly checked inside worker snapshot building"
+assert "for (byte[] mask : this.tintMask)" in snapshot_builder and "Arrays.fill(mask, (byte) 0)" in snapshot_builder, "tint masks must still be cleared before the water row is left empty"
+fluid_gate = dispatcher.index("if (SectionSnapshotBuilder.sectionHasFluid(this.region, sx, sy, sz))")
+snapshot_build_call = dispatcher.index("SectionSnapshot snapshot = SectionSnapshotBuilder.build(")
+assert fluid_gate < snapshot_build_call, "fluid gate must remain before the worker snapshot build"
+build_call_sites = []
+for source_file in (root / "game/src/main/java").rglob("*.java"):
+    if "SectionSnapshotBuilder.build(" in source_file.read_text():
+        build_call_sites.append(source_file)
+assert len(build_call_sites) == 1 and build_call_sites[0].name == "SectionRenderDispatcher.java", "snapshot builder has a new caller outside the fluid-gated worker dispatch path"
 assert "Arrays.fill(this.blockLight" not in snapshot_builder, "redundant block-light scratch clear remains"
 assert "Arrays.fill(this.skyLight" not in snapshot_builder, "redundant sky-light scratch clear remains"
 assert "Arrays.fill(this.biomeQuartIds" not in snapshot_builder, "constant-zero biome IDs should not be cleared each snapshot"
@@ -1622,3 +1653,4 @@ print("V38-H consecutive block-state tint-source cache applied.")
 print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
 print("V38-K translucent quad indices now use allocation-free primitive writers.")
+print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
