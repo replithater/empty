@@ -7,7 +7,9 @@ on:
       - ".github/workflows/v37-qualification.yml"
       - "ci/**"
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - engine/skip-bufferbuilder-noop-vertex-finalization
     paths:
       - ".github/workflows/v37-qualification.yml"
       - "ci/**"
@@ -236,6 +238,7 @@ jobs:
             2>&1 | tee gameplay-results/gameplay-inventory.log
 
       - name: Run repeatable eight-chunk mesh-worker FPS A/B
+        if: always()
         continue-on-error: true
         timeout-minutes: 90
         env:
