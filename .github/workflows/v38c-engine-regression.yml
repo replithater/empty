@@ -118,6 +118,7 @@ jobs:
           grep -Fq "V38-P worker volume and tint lookups combine the negative coordinate checks" engine-results/v38-overlay.log
           grep -Fq "SectionCenterIndexTest PASS coordinates=1404928 cachedOriginsEquivalent=true" engine-results/v38-overlay.log
           grep -Fq "V38-AM worker center-palette lookups reuse section origins precomputed during snapshot load." engine-results/v38-overlay.log
+          grep -Fq "V38-AN worker region binds snapshot index, light, and tint arrays once per load and releases them on clear." engine-results/v38-overlay.log
           grep -Fq "TintMaskIdempotenceTest PASS cells=5832 writes=71328 comparisons=192" engine-results/v38-overlay.log
           grep -Fq "V38-Q tint mask uses unconditional idempotent byte OR" engine-results/v38-overlay.log
           grep -Fq "TintMaskValueWriterTest PASS cells=5832 patterns=6 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
