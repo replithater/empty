@@ -13,6 +13,7 @@ on:
       - "engine/constant-time-worker-result-queues"
       - "engine/skip-redundant-light-buffer-clears"
       - "engine/reuse-snapshot-zero-scratch"
+      - "engine/cache-repeated-tint-state"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -73,6 +74,7 @@ jobs:
           grep -Fq "V38 snapshot scratch reset elimination applied" engine-results/v38-overlay.log
           grep -Fq "TintSourceIdentityCacheTest PASS calls=1015 lookups=5 identityRuns=true" engine-results/v38-overlay.log
           grep -Fq "V38-H consecutive block-state tint-source cache applied" engine-results/v38-overlay.log
+          grep -Fq "V38-I worker region snapshot array views cached on load and released on clear" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
