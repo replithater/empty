@@ -849,6 +849,7 @@ worker_region = replace_once(
     worker_region,
     """\tprivate int volOriginZ;""",
     """\tprivate int volOriginZ;
+\tprivate TintMaskValueRow[] tintValueRows;
 \tprivate static final ColorResolver[] TINT_RESOLVERS = new ColorResolver[] {
 \t\t\tBiomeColors.GRASS_COLOR_RESOLVER,
 \t\t\tBiomeColors.FOLIAGE_COLOR_RESOLVER,
@@ -863,6 +864,7 @@ worker_region = replace_once(
     """\t\tthis.snap = snap;
 \t\tint[] palette = snap.blockStatePalette;""",
     """\t\tthis.snap = snap;
+\t\tthis.tintValueRows = snap.tintValueRows;
 \t\tthis.tintResolverRowCache.reset();
 \t\tint[] palette = snap.blockStatePalette;""",
     "reset resolver cache when loading next worker snapshot",
@@ -903,13 +905,14 @@ worker_region = replace_once(
 \t\tthis.cardinal = null;""",
     """\t\tthis.snap = null;
 \t\tthis.cardinal = null;
+\t\tthis.tintValueRows = null;
 \t\tthis.tintResolverRowCache.reset();""",
     "release cached resolver reference when clearing worker region",
 )
 worker_region = replace_once(
     worker_region,
     "int row = resolverRow(resolver);",
-    "int row = this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS);",
+    "int row = this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS, this.tintValueRows);",
     "use cached resolver row in worker tint lookup",
 )
 worker_region = replace_once(
@@ -931,6 +934,12 @@ worker_region = replace_once(
 \t}""",
     "",
     "remove repeated resolver identity comparison chain",
+)
+worker_region = replace_once(
+    worker_region,
+    "return this.snap.tints[row][cell];",
+    "return this.tintResolverRowCache.lastValues.get(cell);",
+    "use rank-indexed tint row view for sparse cells and direct index for dense cells",
 )
 write(worker_region_rel, worker_region)
 
