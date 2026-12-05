@@ -985,6 +985,59 @@ worker_region = replace_once(
 )
 write(worker_region_rel, worker_region)
 
+# V38-AV: the workerable center 16-cube passed sectionHasFluid() before snapshot
+# dispatch. Return the canonical empty fluid state directly for those 4,096 cells;
+# retain palette-backed lookup for all 1,736 neighbor-border cells.
+worker_fluid_policy_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerFluidLookupPolicy.java"
+worker_fluid_policy_source = (engine_source_dir / "WorkerFluidLookupPolicy.java").read_text()
+write(worker_fluid_policy_rel, worker_fluid_policy_source)
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_worker_fluid_lookup_policy.py")],
+    check=True,
+)
+worker_region = replace_once(
+    worker_region,
+    "\tprivate final BlockState air;",
+    "\tprivate final BlockState air;\n\tprivate final FluidState emptyFluidState;",
+    "retain the canonical empty fluid state for prechecked center lookups",
+)
+worker_region = replace_once(
+    worker_region,
+    "\t\tthis.air = Blocks.AIR.defaultBlockState();",
+    "\t\tthis.air = Blocks.AIR.defaultBlockState();\n\t\tthis.emptyFluidState = this.air.getFluidState();",
+    "cache the air state's empty fluid state once",
+)
+worker_region = replace_once(
+    worker_region,
+    """\t@Override
+\tpublic FluidState getFluidState(final BlockPos pos) {
+\t\treturn getBlockState(pos).getFluidState();
+\t}""",
+    """\t@Override
+\tpublic FluidState getFluidState(final BlockPos pos) {
+\t\tint wx = pos.getX();
+\t\tint wy = pos.getY();
+\t\tint wz = pos.getZ();
+\t\tint x = wx - this.volOriginX;
+\t\tint y = wy - this.volOriginY;
+\t\tint z = wz - this.volOriginZ;
+\t\tif ((x | y | z) < 0 || x >= SectionSnapshot.VOLUME_DIM || y >= SectionSnapshot.VOLUME_DIM
+\t\t\t\t|| z >= SectionSnapshot.VOLUME_DIM) {
+\t\t\treturn this.emptyFluidState;
+\t\t}
+\t\tif (WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterCell(x, y, z)) {
+\t\t\treturn this.emptyFluidState;
+\t\t}
+\t\tint cell = (x * SectionSnapshot.VOLUME_DIM + y) * SectionSnapshot.VOLUME_DIM + z;
+\t\tint paletteIndex = this.snap.blockStateIndices[cell];
+\t\tBlockState state = paletteIndex >= 0 && paletteIndex < this.activePaletteLength
+\t\t\t\t? this.paletteStates[paletteIndex] : this.air;
+\t\treturn state.getFluidState();
+\t}""",
+    "skip palette and block-state lookup for the prechecked fluidless center section",
+)
+write(worker_region_rel, worker_region)
+
 # Compile/run the exhaustive equivalence regression for the combined predicate.
 volume_bounds_test_rel = "tools/v37-gpu-upload-budget-tests/VolumeCellBoundsTest.java"
 volume_bounds_test = (engine_source_dir / "VolumeCellBoundsTest.java").read_text()
@@ -2425,6 +2478,7 @@ uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
+worker_fluid_policy = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerFluidLookupPolicy.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 byte_buffer_builder = (root / "game/src/main/java/com/mojang/blaze3d/vertex/ByteBufferBuilder.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
@@ -2490,6 +2544,14 @@ assert "BiomeColors.GRASS_COLOR_RESOLVER" in worker_region and "BiomeColors.WATE
 assert "final class TintResolverRowCache" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintResolverRowCache.java").read_text(), "worker resolver cache helper was not overlaid"
 assert "if (x < 0 || y < 0 || z < 0" not in worker_region, "separate worker volume negative checks remain"
 assert "if (rx < 0 || ry < 0 || rz < 0" not in worker_region, "separate worker tint negative checks remain"
+assert "WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterCell(x, y, z)" in worker_region, "prechecked center fluid fast path is missing"
+assert "isPrecheckedFluidlessCenterCell" in worker_fluid_policy, "center fluid lookup policy helper was not overlaid"
+fluid_lookup_start = worker_region.index("public FluidState getFluidState(final BlockPos pos) {")
+fluid_lookup_end = worker_region.index("\n\t}", fluid_lookup_start)
+fluid_lookup_method = worker_region[fluid_lookup_start:fluid_lookup_end]
+assert "this.emptyFluidState" in fluid_lookup_method, "prechecked center and out-of-range cells must return the canonical empty state"
+assert "this.paletteStates[paletteIndex]" in fluid_lookup_method, "neighbor border fluid lookup must retain palette-backed state lookup"
+assert "getBlockState(pos)" not in fluid_lookup_method, "fluid lookup must not route center cells through the general palette lookup"
 assert "indexWriter(" not in mesh_data and "writeIndices(" not in mesh_data, "legacy callback-based index writer remains"
 assert "MeshData[] meshes = new MeshData[LAYERS.length]" not in mesh_result_codec, "temporary mesh array remains in result encoding"
 assert "ByteBuffer[] vertexBuffers = new ByteBuffer[LAYERS.length]" not in mesh_result_codec, "temporary vertex view array remains in result encoding"
@@ -2818,6 +2880,7 @@ print("V38 incremental tint-cell coordinate cursor applied to sparse tint captur
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
 print("V38-K translucent quad indices now use allocation-free primitive writers.")
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
+print("V38-AV WorkerRenderSectionRegion bypasses palette fluid lookups for the prechecked center section and preserves neighbor fallback.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
