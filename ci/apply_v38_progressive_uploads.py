@@ -829,8 +829,8 @@ mesh_data = replace_once(
     "",
     "remove per-sort IntConsumer and MutableLong index writer",
 )
-mesh_data = mesh_data.replace("import it.unimi.dsi.fastutil.ints.IntConsumer;\\n", "")
-mesh_data = mesh_data.replace("import org.apache.commons.lang3.mutable.MutableLong;\\n", "")
+mesh_data = mesh_data.replace("import it.unimi.dsi.fastutil.ints.IntConsumer;\n", "")
+mesh_data = mesh_data.replace("import org.apache.commons.lang3.mutable.MutableLong;\n", "")
 write(mesh_data_rel, mesh_data)
 
 # Bound each render-layer lane's turn so a solid-layer backlog cannot monopolize
