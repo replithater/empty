@@ -983,6 +983,7 @@ worker_region = replace_once(
 \tprivate int[] blockStateIndices;
 \tprivate byte[] blockLightNibbles;
 \tprivate byte[] skyLightNibbles;
+\tprivate int[][] tintValues;
 \tprivate final BlockState air;""",
     "add cached snapshot array views",
 )
@@ -994,6 +995,7 @@ worker_region = replace_once(
 \t\tthis.blockStateIndices = snap.blockStateIndices;
 \t\tthis.blockLightNibbles = snap.blockLightNibbles;
 \t\tthis.skyLightNibbles = snap.skyLightNibbles;
+\t\tthis.tintValues = snap.tints;
 \t\tint[] palette = snap.blockStatePalette;""",
     "bind snapshot array views on region load",
 )
@@ -1005,12 +1007,14 @@ worker_region = replace_once(
 \t\tthis.blockStateIndices = null;
 \t\tthis.blockLightNibbles = null;
 \t\tthis.skyLightNibbles = null;
+\t\tthis.tintValues = null;
 \t\tthis.cardinal = null;""",
     "release cached snapshot array views on region clear",
 )
 worker_region = worker_region.replace("this.snap.blockStateIndices", "this.blockStateIndices")
 worker_region = worker_region.replace("this.snap.skyLightNibbles", "this.skyLightNibbles")
 worker_region = worker_region.replace("this.snap.blockLightNibbles", "this.blockLightNibbles")
+worker_region = worker_region.replace("this.snap.tints", "this.tintValues")
 write(worker_region_rel, worker_region)
 
 # Compile/run the tint-source identity-cache regression.
@@ -1465,6 +1469,11 @@ assert "this.skyLightNibbles = snap.skyLightNibbles;" in worker_region, "sky-lig
 assert "this.blockStateIndices = null;" in worker_region, "clear must release cached block-state indices"
 assert "this.blockLightNibbles = null;" in worker_region, "clear must release cached block-light bytes"
 assert "this.skyLightNibbles = null;" in worker_region, "clear must release cached sky-light bytes"
+assert "private int[][] tintValues;" in worker_region, "worker region must cache the tint table"
+assert "this.tintValues = snap.tints;" in worker_region, "tint table must bind during load"
+assert "this.tintValues = null;" in worker_region, "clear must release cached tint rows"
+assert "this.snap.tints" not in worker_region, "getBlockTint still dereferences snap for tint reads"
+assert "return this.tintValues[row][cell];" in worker_region, "getBlockTint must use the cached tint table"
 assert "this.snap.blockStateIndices" not in worker_region, "hot state lookup still dereferences snapshot arrays"
 assert "this.snap.skyLightNibbles" not in worker_region, "hot sky-light lookup still dereferences snapshot arrays"
 assert "this.snap.blockLightNibbles" not in worker_region, "hot block-light lookup still dereferences snapshot arrays"
@@ -1493,3 +1502,4 @@ print("V38 packed-light nibble overwrite path applied; redundant scratch clears 
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")
 print("V38-H consecutive block-state tint-source cache applied.")
 print("V38-I worker region snapshot array views cached on load and released on clear.")
+print("V38-J worker region tint table cached on load and released on clear.")
