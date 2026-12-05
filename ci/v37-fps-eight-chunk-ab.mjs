@@ -426,8 +426,10 @@ async function main() {
     const order = modes.map((_, i) => modes[(i + repeat) % modes.length]);
     for (let modeIndex = 0; modeIndex < order.length; modeIndex++) {
       const mode = order[modeIndex];
-      // Alternate baseline/optimized first for each worker mode and repeat to reduce drift bias.
-      const variantOrder = pairedVariants && ((repeat + modeIndex) % 2 === 1)
+      // Alternate baseline/optimized first for each fixed worker mode across repeats.
+      // Use the mode's stable index, not its rotated position in this repeat's order.
+      const stableModeIndex = modes.indexOf(mode);
+      const variantOrder = pairedVariants && ((repeat + stableModeIndex) % 2 === 1)
         ? variants.slice().reverse() : variants;
       for (const variant of variantOrder) {
         try {
