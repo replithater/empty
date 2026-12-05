@@ -1260,6 +1260,20 @@ dispatcher = dispatcher.replace("this.workerResultQueue.isEmpty()", "this.worker
 dispatcher = dispatcher.replace("this.workerResultQueue.size()", "this.workerResultInstallPolicy.size()")
 if "workerResultQueue" in dispatcher:
     raise SystemExit("legacy workerResultQueue reference remains after constant-time lane migration")
+
+# V38-V: job IDs are primitive ints. Avoid boxing them on in-flight map put/get/remove
+# during worker dispatch, callback, result installation, cancellation, and telemetry.
+dispatcher = replace_once(
+    dispatcher,
+    "private final Map<Integer, SectionRenderDispatcher.RenderSection.CompileTask> workerInFlight = new HashMap<>();",
+    "private final Int2ObjectOpenHashMap<SectionRenderDispatcher.RenderSection.CompileTask> workerInFlight = new Int2ObjectOpenHashMap<>();",
+    "replace boxed worker in-flight map with primitive int-keyed map",
+)
+dispatcher = dispatcher.replace("import java.util.HashMap;" + chr(10), "")
+dispatcher = dispatcher.replace(
+    "import java.util.Map;" + chr(10),
+    "import java.util.Map;" + chr(10) + "import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;" + chr(10),
+)
 write(dispatcher_rel, dispatcher)
 
 # V38-E: packed-light scratch arrays are filled sequentially, so the even cell can
@@ -1895,6 +1909,12 @@ assert "DEFAULT_MAX_PRIORITY_BURST" in dispatcher, "bounded urgent install burst
 assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset on dispose missing"
 assert "workerResultQueue" not in dispatcher, "legacy scanning result deque must be removed"
 assert "workerResultInstallPolicy.pollError()" in dispatcher, "over-budget error path must use O(1) error lane"
+assert "Int2ObjectOpenHashMap<SectionRenderDispatcher.RenderSection.CompileTask> workerInFlight = new Int2ObjectOpenHashMap<>();" in dispatcher, "worker in-flight jobs must use primitive int keys"
+assert "Map<Integer, SectionRenderDispatcher.RenderSection.CompileTask>" not in dispatcher, "boxed worker in-flight key type remains"
+assert "import java.util.HashMap;" not in dispatcher, "obsolete boxed HashMap import remains"
+assert "workerInFlight.put(jobId, this)" in dispatcher, "worker job registration must use primitive-key map"
+assert "this.workerInFlight.get(jobId)" in dispatcher, "worker callback lookup must use primitive-key map"
+assert "this.workerInFlight.remove(wr.jobId)" in dispatcher, "worker result removal must use primitive-key map"
 assert "MeshSortIndexWriter.writeToNative(pointer, startIndices, this.indexType == IndexType.INT);" in mesh_data, "native quad index output must use primitive writer"
 assert "MeshSortIndexWriter.writeToBuffer(target, sorting.sort(this.centroids)," in mesh_data, "ByteBuffer quad index output must use primitive writer"
 assert "MutableLong" not in mesh_data, "per-sort mutable-long allocation remains"
@@ -2025,6 +2045,7 @@ print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
 print("V38-R MeshJobCodec serializes tint values by set-bit iteration instead of a dense 5,832-cell scan.")
 print("V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration and dense rows by a single pass.")
+print("V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map without boxed job IDs.")
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
 print("V38-Q tint mask uses unconditional idempotent byte OR without a per-cell branch.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
