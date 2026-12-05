@@ -231,3 +231,14 @@ No clean full gameplay-plus-12-pair performance report has been accepted. Hosted
 - **PR #51:** qualification #56 still has a gameplay-test failure and a running A/B step. Its paired results cannot satisfy release acceptance while gameplay is failing.
 - **PR #53:** roadmap branch compares cleanly with main (four commits ahead, no base drift) and the documentation PR is mergeable.
 
+
+## 12. Live execution update — 2026-12-05 16:49 UTC
+
+- **PR #56 — V37 baseline cache:** fast cache-regression run #192 passed; full V38 run #160 passed. Qualification run #91 completed the restore action and is now building the paired HTML. Restore-step success alone does not prove a warm cache hit; inspect logs for `V37 baseline restored from verified cache` and `V37_BASELINE_BUILD_STATUS=cache-hit`. If this is a cold miss, it should build and save the baseline; a second run is still needed to prove reuse.
+- **PR #55 / V38-AU:** full V38 run #159 and fast run #191 passed. Qualification #90 was still building the paired HTML.
+- **PR #54 / V38-AT:** full V38 #158 and fast #190 passed; paired qualification has not yet produced an accepted result.
+- **PR #52 / V38-AS:** full V38 #148 and fast #180 passed. The older qualification run #57 (older head `1029dda...`) failed compiling because `BlockEntityPositionBufferPool.release(long[])` was not public; that failure predates the current #52 head, where the method is public and full-engine checks passed. The current-head qualification #79 must be judged on its own result.
+- **PR #51 qualification #56:** baseline/optimized build passed, gameplay suite failed, and A/B step 22 was still active. Its A/B data is diagnostic only until gameplay passes.
+- **Gameplay automation:** the current #52 branch contains fail-fast integer slot validation that prints the caller stack for undefined menu indices. The fresh qualification run must capture that output if the failure recurs; do not weaken inventory coverage.
+
+The baseline cache workflow changes are deliberately conservative: a cold miss runs the original V37 baseline build, computes a checksum, and saves the HTML; only a later exact-key hit with a matching checksum skips the baseline build.
