@@ -838,6 +838,78 @@ write(mesh_data_rel, mesh_data)
 # Any negative X/Y/Z makes the bitwise OR negative; upper bounds remain explicit.
 worker_region_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java"
 worker_region = read(worker_region_rel)
+
+# V38-T: cache resolver identity -> tint row in the reusable worker region. This
+# avoids the four-way identity chain on consecutive calls for the same resolver.
+tint_resolver_cache_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintResolverRowCache.java"
+tint_resolver_cache_source = (engine_source_dir / "TintResolverRowCache.java").read_text()
+write(tint_resolver_cache_rel, tint_resolver_cache_source)
+
+worker_region = replace_once(
+    worker_region,
+    """\tprivate int volOriginZ;""",
+    """\tprivate int volOriginZ;
+\tprivate static final ColorResolver[] TINT_RESOLVERS = new ColorResolver[] {
+\t\t\tBiomeColors.GRASS_COLOR_RESOLVER,
+\t\t\tBiomeColors.FOLIAGE_COLOR_RESOLVER,
+\t\t\tBiomeColors.DRY_FOLIAGE_COLOR_RESOLVER,
+\t\t\tBiomeColors.WATER_COLOR_RESOLVER
+\t};
+\tprivate final TintResolverRowCache tintResolverRowCache = new TintResolverRowCache();""",
+    "add resolver order and reusable identity cache",
+)
+worker_region = replace_once(
+    worker_region,
+    """\t\tthis.snap = snap;
+\t\tint[] palette = snap.blockStatePalette;""",
+    """\t\tthis.snap = snap;
+\t\tthis.tintResolverRowCache.reset();
+\t\tint[] palette = snap.blockStatePalette;""",
+    "reset resolver cache when loading next worker snapshot",
+)
+worker_region = replace_once(
+    worker_region,
+    """\t\tthis.snap = null;
+\t\tthis.cardinal = null;""",
+    """\t\tthis.snap = null;
+\t\tthis.cardinal = null;
+\t\tthis.tintResolverRowCache.reset();""",
+    "release cached resolver reference when clearing worker region",
+)
+worker_region = replace_once(
+    worker_region,
+    "int row = resolverRow(resolver);",
+    "int row = this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS);",
+    "use cached resolver row in worker tint lookup",
+)
+worker_region = replace_once(
+    worker_region,
+    """\tprivate static int resolverRow(final ColorResolver resolver) {
+\t\tif (resolver == BiomeColors.GRASS_COLOR_RESOLVER) {
+\t\t\treturn SectionSnapshot.TINT_GRASS;
+\t\t}
+\t\tif (resolver == BiomeColors.FOLIAGE_COLOR_RESOLVER) {
+\t\t\treturn SectionSnapshot.TINT_FOLIAGE;
+\t\t}
+\t\tif (resolver == BiomeColors.DRY_FOLIAGE_COLOR_RESOLVER) {
+\t\t\treturn SectionSnapshot.TINT_DRY_FOLIAGE;
+\t\t}
+\t\tif (resolver == BiomeColors.WATER_COLOR_RESOLVER) {
+\t\t\treturn SectionSnapshot.TINT_WATER;
+\t\t}
+\t\treturn -1;
+\t}""",
+    "",
+    "remove repeated resolver identity comparison chain",
+)
+write(worker_region_rel, worker_region)
+
+# Compile/run resolver row identity, unknown resolver, and lifecycle reset checks.
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_tint_resolver_row_cache.py")],
+    check=True,
+)
+
 worker_region = replace_once(
     worker_region,
     """if (x < 0 || y < 0 || z < 0 || x >= SectionSnapshot.VOLUME_DIM || y >= SectionSnapshot.VOLUME_DIM
@@ -1804,6 +1876,12 @@ assert "MutableLong" not in mesh_data, "per-sort mutable-long allocation remains
 assert "IntConsumer" not in mesh_data, "per-index consumer lambda remains"
 assert "if ((x | y | z) < 0 || x >= SectionSnapshot.VOLUME_DIM" in worker_region, "worker volume lookup must combine negative coordinate checks"
 assert "if ((rx | ry | rz) < 0 || rx >= SectionSnapshot.TINT_DIM" in worker_region, "worker tint lookup must combine negative coordinate checks"
+assert "private final TintResolverRowCache tintResolverRowCache = new TintResolverRowCache();" in worker_region, "worker region must own a reusable resolver identity cache"
+assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS)" in worker_region, "worker tint lookup must use cached resolver rows"
+assert "this.tintResolverRowCache.reset();" in worker_region, "worker resolver cache must reset on load and clear"
+assert "private static int resolverRow(" not in worker_region, "old four-way resolver identity chain remains"
+assert "BiomeColors.GRASS_COLOR_RESOLVER" in worker_region and "BiomeColors.WATER_COLOR_RESOLVER" in worker_region, "cached resolver order must include all four tint resolvers"
+assert "final class TintResolverRowCache" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintResolverRowCache.java").read_text(), "worker resolver cache helper was not overlaid"
 assert "if (x < 0 || y < 0 || z < 0" not in worker_region, "separate worker volume negative checks remain"
 assert "if (rx < 0 || ry < 0 || rz < 0" not in worker_region, "separate worker tint negative checks remain"
 assert "indexWriter(" not in mesh_data and "writeIndices(" not in mesh_data, "legacy callback-based index writer remains"
@@ -1913,5 +1991,6 @@ print("V38-O MeshJobCodec stores the four tint row counts in scalars while retai
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
 print("V38-R MeshJobCodec serializes tint values by set-bit iteration instead of a dense 5,832-cell scan.")
+print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
 print("V38-Q tint mask uses unconditional idempotent byte OR without a per-cell branch.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
