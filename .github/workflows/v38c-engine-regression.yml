@@ -99,6 +99,7 @@ jobs:
           python3 -m py_compile ci/apply_v38_progressive_uploads.py
           python3 ci/apply_v38_progressive_uploads.py 2>&1 | tee engine-results/v38-overlay.log
           grep -Fq "per-arena upload round-robin applied" engine-results/v38-overlay.log
+          grep -Fq "StagedUploadQueueWalkPolicyTest PASS maxScan=64 cancellationLaneCap=128 boundedBudgetStop=true" engine-results/v38-overlay.log
           grep -Fq "PackedLightNibblesTest PASS cells=5832 reusedBufferOverwrite=true" engine-results/v38-overlay.log
           grep -Fq "V38 packed-light nibble overwrite path applied" engine-results/v38-overlay.log
           grep -Fq "V38 snapshot scratch reset elimination applied" engine-results/v38-overlay.log
@@ -183,7 +184,7 @@ jobs:
                -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
                -o -name "TintMaskValueWriter.java" \
-               -o -name "TintResolverRowCache.java" \
+               -o -name "TintResolverRowCache.java" -o -name "StagedUploadQueueWalkPolicy.java" \
                -o -name "TintMaskValueReader.java" \
                -o -name "MeshResultCodec.java" \
                -o -name "MeshSortIndexWriter.java" \
