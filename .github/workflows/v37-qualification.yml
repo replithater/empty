@@ -227,25 +227,42 @@ jobs:
           OPTIMIZED="$ARTIFACTS/eaglercraft-26.2-v38-optimized.html"
           mkdir -p "$ARTIFACTS" qualification-logs gameplay-results
 
+          # Maven Central intermittently rate-limits TeaVM metadata/artifacts. Preserve
+          # every attempt log and use a longer bounded backoff; never retry non-429 errors.
+          MAX_MAVEN_RETRY_ATTEMPTS=6
+          build_standalone_with_maven_retry() {
+            local phase="$1"
+            local aggregate_log="$2"
+            local attempt attempt_log retry_delay
+            BUILD_STATUS=1
+            : > "$aggregate_log"
+            for attempt in $(seq 1 "$MAX_MAVEN_RETRY_ATTEMPTS"); do
+              attempt_log="${aggregate_log%.log}-attempt-${attempt}.log"
+              rm -f "$OUTPUT"
+              set +e
+              bash "$HANDOFF/BUILD/build-standalone.sh" > "$attempt_log" 2>&1
+              BUILD_STATUS=$?
+              set -e
+              {
+                printf '\\n===== %s attempt %s/%s (exit %s) =====\\n' "$phase" "$attempt" "$MAX_MAVEN_RETRY_ATTEMPTS" "$BUILD_STATUS"
+                cat "$attempt_log"
+              } >> "$aggregate_log"
+              if [ "$BUILD_STATUS" -eq 0 ]; then
+                break
+              fi
+              if [ "$attempt" -ge "$MAX_MAVEN_RETRY_ATTEMPTS" ] || ! grep -Fq 'status code 429' "$attempt_log"; then
+                break
+              fi
+              retry_delay=$((attempt * 30))
+              echo "::warning::Maven Central returned HTTP 429 during $phase build (attempt $attempt/$MAX_MAVEN_RETRY_ATTEMPTS); retrying after ${retry_delay}s."
+              sleep "$retry_delay"
+            done
+          }
+
           # Phase A: pristine V37 renderer plus identical test-only browser instrumentation.
           rm -f "$OUTPUT" "$BASELINE"
           BUILD_LOG="qualification-logs/full-build-v37-baseline.log"
-          BUILD_STATUS=1
-          for attempt in 1 2 3; do
-            rm -f "$OUTPUT"
-            set +e
-            bash "$HANDOFF/BUILD/build-standalone.sh" > "$BUILD_LOG" 2>&1
-            BUILD_STATUS=$?
-            set -e
-            if [ "$BUILD_STATUS" -eq 0 ]; then
-              break
-            fi
-            if [ "$attempt" -ge 3 ] || ! grep -Fq 'status code 429' "$BUILD_LOG"; then
-              break
-            fi
-            echo "::warning::Maven Central returned HTTP 429 during V37 baseline build (attempt $attempt/3); retrying."
-            sleep $((attempt * 15))
-          done
+          build_standalone_with_maven_retry "V37 baseline" "$BUILD_LOG"
           cat "$BUILD_LOG"
           if [ "$BUILD_STATUS" -ne 0 ]; then
             if [ -s "$OUTPUT" ] && grep -Fq '[single-html] ERROR: lean standalone exceeded the 76 MB target' qualification-logs/full-build-v37-baseline.log; then
@@ -278,22 +295,7 @@ jobs:
           # Phase C: compile the optimized renderer from clean outputs.
           rm -f "$OUTPUT" "$OPTIMIZED"
           BUILD_LOG="qualification-logs/full-build-v38-optimized.log"
-          BUILD_STATUS=1
-          for attempt in 1 2 3; do
-            rm -f "$OUTPUT"
-            set +e
-            bash "$HANDOFF/BUILD/build-standalone.sh" > "$BUILD_LOG" 2>&1
-            BUILD_STATUS=$?
-            set -e
-            if [ "$BUILD_STATUS" -eq 0 ]; then
-              break
-            fi
-            if [ "$attempt" -ge 3 ] || ! grep -Fq 'status code 429' "$BUILD_LOG"; then
-              break
-            fi
-            echo "::warning::Maven Central returned HTTP 429 during V38 optimized build (attempt $attempt/3); retrying."
-            sleep $((attempt * 15))
-          done
+          build_standalone_with_maven_retry "V38 optimized" "$BUILD_LOG"
           cat "$BUILD_LOG"
           if [ "$BUILD_STATUS" -ne 0 ]; then
             if [ -s "$OUTPUT" ] && grep -Fq '[single-html] ERROR: lean standalone exceeded the 76 MB target' qualification-logs/full-build-v38-optimized.log; then
