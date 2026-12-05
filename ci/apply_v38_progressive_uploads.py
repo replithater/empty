@@ -1007,6 +1007,42 @@ snapshot_builder = replace_once(
     "",
     "remove obsolete builder-local resolver scan",
 )
+# V38-I: tint-mask bits are visited in ascending order. Reuse a monotonic
+# coordinate cursor to avoid decoding every set bit with three divisions/modulos.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "sparseTints[r] = captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ);",
+    "sparseTints[r] = captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor);",
+    "pass pooled tint cursor to sparse resolver capture",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "final int volOriginX, final int volOriginY, final int volOriginZ) {",
+    "final int volOriginX, final int volOriginY, final int volOriginZ, final TintCellCursor cursor) {",
+    "accept incremental cursor in sparse tint capture",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "int next = 0;",
+    "int next = 0;\n\t\tcursor.reset();",
+    "reset cursor for each resolver mask",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """int z = tc % SectionSnapshot.TINT_DIM;
+\t\t\t\tint y = (tc / SectionSnapshot.TINT_DIM) % SectionSnapshot.TINT_DIM;
+\t\t\t\tint x = tc / (SectionSnapshot.TINT_DIM * SectionSnapshot.TINT_DIM);""",
+    """cursor.advanceTo(tc);
+\t\t\t\tint x = cursor.x();
+\t\t\t\tint y = cursor.y();
+\t\t\t\tint z = cursor.z();""",
+    "replace per-cell flat-index decode with incremental coordinate carries",
+)
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_tint_cell_cursor.py")],
+    check=True,
+)
+
 snapshot_builder, light_writer_changes = re.subn(
     r"if \(\(cell & 1\) == 0\) \{\s*blockLight\[nb\] \|= \(byte\) bl;\s*skyLight\[nb\] \|= \(byte\) sl;\s*\} else \{\s*blockLight\[nb\] \|= \(byte\) \(bl << 4\);\s*skyLight\[nb\] \|= \(byte\) \(sl << 4\);\s*\}",
     "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl);",
