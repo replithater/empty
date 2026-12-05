@@ -32,6 +32,7 @@ on:
       - "engine/cache-chunk-section-layer-values"
       - "engine/keyset-worker-rendered-layers"
       - "engine/cache-snapshot-block-state-ids"
+      - "engine/cache-snapshot-air-state"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -117,9 +118,10 @@ jobs:
           grep -Fq "V38-X SectionRenderDispatcher reuses one static ChunkSectionLayer values array" engine-results/v38-overlay.log
           grep -Fq "MapKeySetIterationTest PASS maps=3 iterationOrderPreserved=true valueLookup=true" engine-results/v38-overlay.log
           grep -Fq "V38-Y worker result installation iterates map keys and performs direct value lookup" engine-results/v38-overlay.log
-          grep -Fq "BlockStateIdRunCacheTest PASS cells=5832 identityRuns=69 cachedIdLookups=69 referenceIdLookups=5832 cachedAirChecks=69 referenceAirChecks=5832" engine-results/v38-overlay.log
+          grep -Fq "BlockStateIdRunCacheTest PASS cells=5832 identityRuns=69 cachedIdLookups=69 referenceIdLookups=5832 cachedAirChecks=69 referenceAirChecks=5832 cachedPaletteLookups=69 referencePaletteLookups=5832" engine-results/v38-overlay.log
           grep -Fq "V38-Z SectionSnapshotBuilder caches Block.getId across contiguous identical BlockState identities" engine-results/v38-overlay.log
           grep -Fq "V38-AA SectionSnapshotBuilder caches isAir alongside Block.getId" engine-results/v38-overlay.log
+          grep -Fq "V38-AB SectionSnapshotBuilder caches palette indices alongside Block IDs and air flags across contiguous identical BlockState identities" engine-results/v38-overlay.log
           grep -Fq "V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
