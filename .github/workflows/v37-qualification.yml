@@ -19,6 +19,7 @@ on:
     branches:
       - main
       - engine/skip-bufferbuilder-noop-vertex-finalization
+      - engine/paired-benchmark-summary-pr43
     paths:
       - ".github/workflows/v37-qualification.yml"
       - ".github/workflows/patch-v37-inline-epk.py"
