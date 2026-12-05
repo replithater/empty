@@ -1381,6 +1381,7 @@ snapshot_builder = replace_once(
 				lastPaletteState = state;
 				lastPaletteId = Block.getId(state);
 				lastPaletteStateIsAir = state.isAir();
+				lastCenterMetadataResolved = false;
 				int paletteId = lastPaletteId;
 				lastPaletteIndex = paletteMap.get(paletteId);
 				if (lastPaletteIndex < 0) {
@@ -1415,10 +1416,9 @@ snapshot_builder = replace_once(
 		int lastPaletteId = 0;
 		int lastPaletteIndex = -1;
 		boolean lastPaletteStateIsAir = true;
-		BlockState lastBlockEntityState = null;
-		boolean lastBlockEntityStateHasBlockEntity = false;
-		BlockState lastTintState = null;
-		List<BlockTintSource> lastTintSources = java.util.Collections.emptyList();
+		boolean lastCenterMetadataResolved = false;
+		boolean lastCenterStateHasBlockEntity = false;
+		List<BlockTintSource> lastCenterTintSources = java.util.Collections.emptyList();
 		int cell = 0;""",
     "create one-entry tint-source identity cache",
 )
@@ -1427,23 +1427,20 @@ snapshot_builder = replace_once(
 snapshot_builder = replace_once(
     snapshot_builder,
     "if (state.hasBlockEntity()) {",
-    """if (state != lastBlockEntityState) {
-							lastBlockEntityState = state;
-							lastBlockEntityStateHasBlockEntity = state.hasBlockEntity();
+    """if (!lastCenterMetadataResolved) {
+							lastCenterMetadataResolved = true;
+							lastCenterStateHasBlockEntity = state.hasBlockEntity();
+							lastCenterTintSources = blockColors.getTintSources(state);
+							scratch.tintSourceMetadata.update(lastCenterTintSources, state, TINT_RESOLVERS);
 						}
-							if (lastBlockEntityStateHasBlockEntity) {""",
+						if (lastCenterStateHasBlockEntity) {""",
     "cache block-entity capability for center identity runs",
 )
 
 snapshot_builder = replace_once(
     snapshot_builder,
     "List<BlockTintSource> sources = blockColors.getTintSources(state);",
-    """if (state != lastTintState) {
-							lastTintState = state;
-							lastTintSources = blockColors.getTintSources(state);
-								scratch.tintSourceMetadata.update(lastTintSources, state, TINT_RESOLVERS);
-							}
-							List<BlockTintSource> sources = lastTintSources;""",
+    """List<BlockTintSource> sources = lastCenterTintSources;""",
     "reuse tint-source list for consecutive identical block states",
 )
 snapshot_builder = replace_once(
@@ -1623,9 +1620,11 @@ while call_end < len(be_lines) - 1 and ")" not in be_lines[call_end]:
     call_end += 1
 be_condition = (
     '("if (state.hasBlockEntity())" in center or '
-    '("if (state != lastBlockEntityState)" in center '
-    'and "lastBlockEntityStateHasBlockEntity = state.hasBlockEntity();" in center '
-    'and "if (lastBlockEntityStateHasBlockEntity)" in center)) '
+    '("if (!lastCenterMetadataResolved)" in center '
+    'and "lastCenterStateHasBlockEntity = state.hasBlockEntity();" in center '
+    'and "if (lastCenterStateHasBlockEntity)" in center '
+    'and "lastCenterMetadataResolved = false;" in builder '
+    'and "lastCenterTintSources = blockColors.getTintSources(state);" in center)) '
     'and "scratch.blockEntityPositions.add" in center'
 )
 be_lines[call_start:call_end + 1] = [
@@ -2198,17 +2197,22 @@ assert "int pi = paletteMap.get(id);" not in snapshot_scan, "per-cell palette ma
 assert "if (!lastPaletteStateIsAir && x > 0" in snapshot_scan, "center cell predicate must use cached air-state flag"
 assert snapshot_scan.count("lastPaletteStateIsAir = state.isAir();") == 1, "air-state lookup must occur only in the palette identity-change branch"
 assert "if (!state.isAir()" not in snapshot_scan, "per-cell isAir predicate remains in snapshot loop"
-assert "BlockState lastBlockEntityState = null;" in snapshot_builder, "snapshot builder must initialize block-entity identity cache"
-assert "lastBlockEntityStateHasBlockEntity = state.hasBlockEntity();" in snapshot_scan, "block-entity capability must refresh on interior identity changes"
-assert snapshot_scan.count("lastBlockEntityStateHasBlockEntity = state.hasBlockEntity();") == 1, "block-entity capability lookup must have one identity-run cache site"
+assert "boolean lastCenterMetadataResolved = false;" in snapshot_builder, "snapshot builder must initialize the shared center-metadata cache"
+assert "lastCenterMetadataResolved = false;" in snapshot_scan, "center metadata cache must reset on palette identity changes"
+assert "if (!lastCenterMetadataResolved)" in snapshot_scan, "center metadata must initialize lazily on an eligible cell"
+assert snapshot_scan.count("if (!lastCenterMetadataResolved)") == 1, "block-entity and tint metadata must share one initialization gate"
+assert "lastCenterStateHasBlockEntity = state.hasBlockEntity();" in snapshot_scan, "shared metadata gate must cache block-entity capability"
+assert "lastCenterTintSources = blockColors.getTintSources(state);" in snapshot_scan, "shared metadata gate must cache tint sources"
+assert "scratch.tintSourceMetadata.update(lastCenterTintSources, state, TINT_RESOLVERS);" in snapshot_scan, "shared metadata gate must refresh resolver rows and offsets"
+assert "if (lastCenterStateHasBlockEntity)" in snapshot_scan, "cached block-entity capability must gate candidate positions"
+assert "List<BlockTintSource> sources = lastCenterTintSources;" in snapshot_scan, "tint loop must use the shared cached source list"
+assert "BlockState lastBlockEntityState = null;" not in snapshot_builder, "separate block-entity state cache remains"
+assert "BlockState lastTintState = null;" not in snapshot_builder, "separate tint-source state cache remains"
+assert "if (state != lastBlockEntityState)" not in snapshot_builder, "separate block-entity identity comparison remains"
+assert "if (state != lastTintState)" not in snapshot_builder, "separate tint-source identity comparison remains"
 assert "if (state.hasBlockEntity())" not in snapshot_scan, "per-cell block-entity capability lookup remains"
-assert "int id = Block.getId(state);" not in snapshot_builder, "per-cell global block ID lookup remains"
-assert "BlockState lastTintState = null;" in snapshot_builder, "snapshot builder must initialize its tint-state identity cache"
-assert "if (state != lastTintState)" in snapshot_builder, "tint source cache must key by block-state identity"
-assert "lastTintSources = blockColors.getTintSources(state);" in snapshot_builder, "tint source lookup must happen only on identity cache misses"
-assert "List<BlockTintSource> sources = lastTintSources;" in snapshot_builder, "snapshot scan must use cached tint-source list"
 assert "List<BlockTintSource> sources = blockColors.getTintSources(state);" not in snapshot_builder, "per-cell tint-source map lookup remains in the scan"
-assert "scratch.tintSourceMetadata.update(lastTintSources, state, TINT_RESOLVERS);" in snapshot_builder, "resolver rows and offsets must refresh on state identity changes"
+assert "int id = Block.getId(state);" not in snapshot_builder, "per-cell global block ID lookup remains"
 assert "int row = scratch.tintSourceMetadata.resolverRow(i);" in snapshot_builder, "per-cell resolver row must use cached metadata"
 assert "int tintY = y + scratch.tintSourceMetadata.yOffset(i);" in snapshot_builder, "per-cell Y offset must use cached metadata"
 assert "final TintCellCursor tintCellCursor = new TintCellCursor();" in snapshot_builder, "pooled scratch must retain one tint coordinate cursor"
@@ -2243,6 +2247,7 @@ print("V38-Z SectionSnapshotBuilder caches Block.getId across contiguous identic
 print("V38-AA SectionSnapshotBuilder caches isAir alongside Block.getId across contiguous identical BlockState identities.")
 print("V38-AB SectionSnapshotBuilder caches palette indices alongside Block IDs and air flags across contiguous identical BlockState identities.")
 print("V38-AC SectionSnapshotBuilder caches block-entity capability for consecutive interior BlockState identity runs.")
+print("V38-AD SectionSnapshotBuilder shares one lazy center-state metadata gate for block entities and tint sources.")
 print("V38-H consecutive block-state tint-source cache applied.")
 print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
