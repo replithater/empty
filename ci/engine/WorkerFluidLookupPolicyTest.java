@@ -8,37 +8,71 @@ public final class WorkerFluidLookupPolicyTest {
     }
 
     public static void main(final String[] args) {
-        int centerFastPath = 0;
-        int neighborFallback = 0;
-        int volumeCells = 0;
-        for (int x = 0; x < 18; ++x) {
-            for (int y = 0; y < 18; ++y) {
-                for (int z = 0; z < 18; ++z) {
-                    boolean center = WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterCell(x, y, z);
-                    if (center) {
-                        ++centerFastPath;
-                        check(x >= 1 && x <= 16 && y >= 1 && y <= 16 && z >= 1 && z <= 16,
-                            "fast path must remain inside the prechecked center 16-cube");
-                    } else {
-                        ++neighborFallback;
-                        check(x == 0 || x == 17 || y == 0 || y == 17 || z == 0 || z == 17,
-                            "every captured neighbor-border cell must retain state-based fluid lookup");
+        final int[] sections = {-1000000, -4096, -1, 0, 1, 4096, 1000000};
+        int centerCells = 0;
+        int neighborFallbackCells = 0;
+        int worldCoordinateComparisons = 0;
+        int sectionVolumes = 0;
+
+        for (int sectionX : sections) {
+            for (int sectionY : sections) {
+                for (int sectionZ : sections) {
+                    final int volumeOriginX = (sectionX << 4) - 1;
+                    final int volumeOriginY = (sectionY << 4) - 1;
+                    final int volumeOriginZ = (sectionZ << 4) - 1;
+                    final int centerMinX = volumeOriginX + 1;
+                    final int centerMinY = volumeOriginY + 1;
+                    final int centerMinZ = volumeOriginZ + 1;
+
+                    for (int x = 0; x < 18; ++x) {
+                        for (int y = 0; y < 18; ++y) {
+                            for (int z = 0; z < 18; ++z) {
+                                final int worldX = volumeOriginX + x;
+                                final int worldY = volumeOriginY + y;
+                                final int worldZ = volumeOriginZ + z;
+                                final boolean expected = WorkerFluidLookupPolicy
+                                        .isPrecheckedFluidlessCenterCell(x, y, z);
+                                final boolean actual = WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterPosition(
+                                        worldX, worldY, worldZ, centerMinX, centerMinY, centerMinZ);
+                                check(actual == expected,
+                                        "world-bound predicate differs from 18-cube reference at section "
+                                                + sectionX + "," + sectionY + "," + sectionZ + " cell "
+                                                + x + "," + y + "," + z);
+                                if (actual) {
+                                    ++centerCells;
+                                } else {
+                                    ++neighborFallbackCells;
+                                }
+                                ++worldCoordinateComparisons;
+                            }
+                        }
                     }
-                    ++volumeCells;
+
+                    final int[][] outside = {
+                            {centerMinX - 1, centerMinY + 8, centerMinZ + 8},
+                            {centerMinX + 16, centerMinY + 8, centerMinZ + 8},
+                            {centerMinX + 8, centerMinY - 1, centerMinZ + 8},
+                            {centerMinX + 8, centerMinY + 16, centerMinZ + 8},
+                            {centerMinX + 8, centerMinY + 8, centerMinZ - 1},
+                            {centerMinX + 8, centerMinY + 8, centerMinZ + 16}
+                    };
+                    for (int[] point : outside) {
+                        check(!WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterPosition(
+                                        point[0], point[1], point[2], centerMinX, centerMinY, centerMinZ),
+                                "neighbor-border coordinate was classified as center");
+                    }
+                    ++sectionVolumes;
                 }
             }
         }
 
-        check(volumeCells == 5832, "captured volume must cover exactly 18 cubed cells");
-        check(centerFastPath == 4096, "fast path must cover exactly the fluidless center 16 cubed cells");
-        check(neighborFallback == 1736, "all 1,736 neighbor-border cells must retain the fallback");
-        for (int[] outside : new int[][] {
-            {-1, 1, 1}, {18, 1, 1}, {1, -1, 1}, {1, 18, 1}, {1, 1, -1}, {1, 1, 18}
-        }) {
-            check(!WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterCell(outside[0], outside[1], outside[2]),
-                "coordinates outside the captured volume must not be treated as center cells");
-        }
-        System.out.println("WorkerFluidLookupPolicyTest PASS centerCells=" + centerFastPath
-            + " neighborFallbackCells=" + neighborFallback + " totalVolume=" + volumeCells);
+        check(sectionVolumes == 343, "test must cover all 7 cubed section origins");
+        check(worldCoordinateComparisons == 2000376, "test must compare every cell in every section volume");
+        check(centerCells == 1404928, "all 4,096 center cells per section must use the fast path");
+        check(neighborFallbackCells == 595448, "all 1,736 border cells per section must retain fallback");
+
+        System.out.println("WorkerFluidLookupPolicyTest PASS worldCoordinateComparisons=" + worldCoordinateComparisons
+                + " sections=" + sectionVolumes + " centerCells=" + centerCells
+                + " neighborFallbackCells=" + neighborFallbackCells);
     }
 }
