@@ -1105,7 +1105,7 @@ mesh_job_codec = replace_once(
 )
 write(mesh_job_codec_rel, mesh_job_codec)
 
-# Compile/run sparse/dense decode equivalence and partial-tail tests.
+# Compile/run sparse/dense decode equivalence, partial-tail, and fused count-validation tests.
 subprocess.run(
     ["python3", str(Path(__file__).resolve().parent / "test_v38_tint_mask_value_reader.py")],
     check=True,
@@ -1968,6 +1968,8 @@ decode_tints_end = mesh_job_codec.index("s.tintMask = tintMask;", decode_tints_s
 decode_tints_section = mesh_job_codec[decode_tints_start:decode_tints_end]
 assert "TintMaskValueReader.readPresentValues(buf, mask, row, valueCount, SectionSnapshot.TINT_CELLS);" in decode_tints_section, "job decoder must use density-aware tint mask reader"
 assert "for (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i)" not in decode_tints_section, "legacy dense per-cell tint decode remains"
+assert "actualCount" not in decode_tints_section, "separate tint mask bit-count pass remains"
+assert "Integer.bitCount" not in decode_tints_section, "separate tint mask bit-count traversal remains"
 assert "valueCount > (tintCellCount >>> 1)" in tint_mask_reader, "decoder must retain density-based strategy selection"
 assert "Arrays.fill(row, -1);" in tint_mask_reader, "sparse decoding must initialize absent cells to -1"
 assert "Integer.numberOfTrailingZeros(bits)" in tint_mask_reader and "bits &= bits - 1;" in tint_mask_reader, "sparse decoding must visit set bits only"
@@ -2057,6 +2059,7 @@ print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
 print("V38-R MeshJobCodec serializes tint values by set-bit iteration instead of a dense 5,832-cell scan.")
 print("V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration and dense rows by a single pass.")
+print("V38-W MeshJobCodec validates tint mask counts during decode without a separate pre-count pass.")
 print("V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map without boxed job IDs.")
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
 print("V38-Q tint mask uses unconditional idempotent byte OR without a per-cell branch.")
