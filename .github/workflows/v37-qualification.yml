@@ -210,7 +210,7 @@ jobs:
           path: |
             handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37-baseline.html
             handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37-baseline.html.sha256
-          key: v37-baseline-html-${{ runner.os }}-jdk25-${{ hashFiles('.github/workflows/patch-v37-inline-epk.py', 'ci/prepare_v37_audio.py') }}-handoff-73881a17354e4553
+          key: v37-baseline-html-${{ runner.os }}-jdk25-${{ hashFiles('.github/workflows/patch-v37-inline-epk.py', 'ci/prepare_v37_audio.py', 'ci/apply_v38_gameplay_probe.py', 'ci/patches/v37-fix-mesh-worker-block-model-lighter-import.patch', 'ci/patches/v37-add-audio-epk-tasks.patch') }}-handoff-73881a17354e4553
 
       - name: Build paired V37 baseline and V38 optimized standalone HTML
         shell: bash
@@ -315,7 +315,7 @@ jobs:
           path: |
             handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37-baseline.html
             handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37-baseline.html.sha256
-          key: v37-baseline-html-${{ runner.os }}-jdk25-${{ hashFiles('.github/workflows/patch-v37-inline-epk.py', 'ci/prepare_v37_audio.py') }}-handoff-73881a17354e4553
+          key: v37-baseline-html-${{ runner.os }}-jdk25-${{ hashFiles('.github/workflows/patch-v37-inline-epk.py', 'ci/prepare_v37_audio.py', 'ci/apply_v38_gameplay_probe.py', 'ci/patches/v37-fix-mesh-worker-block-model-lighter-import.patch', 'ci/patches/v37-add-audio-epk-tasks.patch') }}-handoff-73881a17354e4553
 
       - name: Cache Playwright Chromium
         uses: actions/cache@v4
