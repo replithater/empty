@@ -2482,6 +2482,44 @@ print("V38 progressive upload, V38-B result fairness, and V38-C upload round-rob
 '''
 write(guards_rel, guards)
 
+# V38-AJ: avoid the no-op endLastVertex() call for a completed non-line vertex.
+# The call is still required for incomplete generic vertices (validation) and
+# for LINES (which duplicates the preceding vertex).
+buffer_builder_rel = "game/src/main/java/com/mojang/blaze3d/vertex/BufferBuilder.java"
+buffer_builder = read(buffer_builder_rel)
+buffer_builder = replace_once(
+    buffer_builder,
+    """   private long beginVertex() {
+      this.ensureBuilding();
+      this.endLastVertex();""",
+    """   private long beginVertex() {
+      this.ensureBuilding();
+      if (this.elementsToFill != 0 || (this.vertices != 0 && this.primitiveTopology == PrimitiveTopology.LINES)) {
+         this.endLastVertex();
+      }""",
+    "skip completed non-line vertex finalization no-op",
+)
+write(buffer_builder_rel, buffer_builder)
+buffer_builder_begin = buffer_builder.split("private long beginVertex()", 1)[1].split("private long beginElement", 1)[0]
+assert "if (this.elementsToFill != 0 || (this.vertices != 0 && this.primitiveTopology == PrimitiveTopology.LINES))" in buffer_builder_begin, "BufferBuilder must guard endLastVertex by incomplete fields or line duplication"
+assert buffer_builder_begin.count("this.endLastVertex();") == 1, "BufferBuilder beginVertex must retain one guarded endLastVertex call"
+
+# Compile and run the vertex-boundary behavior matrix against the exact fast-path predicate.
+buffer_boundary_test_rel = "tools/v37-gpu-upload-budget-tests/BufferBuilderVertexBoundaryTest.java"
+buffer_boundary_test = (engine_source_dir / "BufferBuilderVertexBoundaryTest.java").read_text()
+write(buffer_boundary_test_rel, buffer_boundary_test)
+with tempfile.TemporaryDirectory(prefix="buffer-builder-vertex-boundary-") as temp_dir:
+    buffer_boundary_test_path = ROOT / buffer_boundary_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(buffer_boundary_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "BufferBuilderVertexBoundaryTest"],
+        check=True,
+    )
+print("V38-AJ BufferBuilder skips completed non-line endLastVertex no-ops while preserving incomplete validation and line duplication.")
+
 print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
 print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")

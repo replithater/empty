@@ -101,6 +101,13 @@ jobs:
           python3 -m py_compile ci/test_v38_volume_cell_bounds.py
           python3 ci/test_v38_volume_cell_bounds.py
 
+      - name: Compile and run V38 BufferBuilder vertex-boundary regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_buffer_builder_vertex_boundary.py
+          python3 ci/test_v38_buffer_builder_vertex_boundary.py
+
+
       - name: Compile and run V38 tint mask idempotence regression
         run: |
           set -euo pipefail
@@ -175,6 +182,7 @@ jobs:
           grep -Fq "TintCellCursorTest PASS" ci/engine/TintCellCursorTest.java
           grep -Fq "MeshSortIndexWriterTest PASS" ci/engine/MeshSortIndexWriterTest.java
           grep -Fq "VolumeCellBoundsTest PASS" ci/engine/VolumeCellBoundsTest.java
+          grep -Fq "BufferBuilderVertexBoundaryTest PASS" ci/engine/BufferBuilderVertexBoundaryTest.java
           grep -Fq "TintMaskIdempotenceTest PASS" ci/engine/TintMaskIdempotenceTest.java
           grep -Fq "TintMaskValueWriterTest PASS" ci/engine/TintMaskValueWriterTest.java
           grep -Fq "TintResolverRowCacheTest PASS" ci/engine/TintResolverRowCacheTest.java
