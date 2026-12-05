@@ -59,3 +59,26 @@ jobs:
                       for n in range(lo,hi):
                           print(f"{n+1}: {lines[n]}")
           PY
+
+      - name: Inspect full block model lighting helper
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project/game/src/main/java")
+          for path in sorted(root.rglob("*.java")):
+              try:
+                  text = path.read_text(errors="replace")
+              except OSError:
+                  continue
+              if "getLightCoords(" in text or "getShadeBrightness(" in text:
+                  print(f"===== {path.relative_to(root)} =====")
+                  for n,line in enumerate(text.splitlines(), 1):
+                      if ("getLightCoords(" in line or "getShadeBrightness(" in line
+                              or "class Cache" in line or "class BlockModelLighter" in line):
+                          lo, hi = max(1,n-5), min(len(text.splitlines()),n+12)
+                          lines = text.splitlines()
+                          print(f"@@ {lo}-{hi}")
+                          for k in range(lo,hi):
+                              print(f"{k}: {lines[k-1]}")
+          PY
