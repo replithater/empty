@@ -928,40 +928,58 @@ if packed_light_fields_removed != 1:
         "expected one linked light-cache field block before Cache.enable(), found "
         + str(packed_light_fields_removed)
     )
-block_lighter, disable_replaced = re.subn(
-    r"(?ms)^[ \t]{7}public void disable\(\) \{.*?^[ \t]{7}\}",
-    """       public void disable() {
-          this.enabled = false;
-          this.positionCache.clear();
-       }""",
-    block_lighter,
-    count=1,
-)
-if disable_replaced != 1:
-    raise SystemExit("expected one BlockModelLighter.Cache.disable() method, found " + str(disable_replaced))
-block_lighter, shade_replaced = re.subn(
-    r"(?ms)^[ \t]{7}public float getShadeBrightness\(final BlockState state, final BlockAndTintGetter level, final BlockPos pos\) \{.*?^[ \t]{7}\}",
-    """       public float getShadeBrightness(final BlockState state, final BlockAndTintGetter level, final BlockPos pos) {
-          long key = pos.asLong();
-          if (this.enabled) {
-             float cached = this.positionCache.getShadeBrightness(key);
-             if (!Float.isNaN(cached)) {
-                return cached;
-             }
-          }
+def replace_java_method(source, signature, method_body, label):
+    if source.count(signature) != 1:
+        raise SystemExit("expected one " + label + " signature, found " + str(source.count(signature)))
+    method_start = source.index(signature)
+    line_start = source.rfind("\n", 0, method_start) + 1
+    indentation = source[line_start:method_start]
+    opening_brace = source.index("{", method_start)
+    depth = 0
+    method_end = -1
+    for offset in range(opening_brace, len(source)):
+        if source[offset] == "{":
+            depth += 1
+        elif source[offset] == "}":
+            depth -= 1
+            if depth == 0:
+                method_end = offset + 1
+                break
+    if method_end < 0:
+        raise SystemExit("unterminated " + label + " method")
+    replacement_text = "\n".join(indentation + line if line else "" for line in method_body.splitlines())
+    return source[:line_start] + replacement_text + source[method_end:]
 
-          float brightness = state.getShadeBrightness(level, pos);
-          if (this.enabled) {
-             this.positionCache.putShadeBrightness(key, brightness);
-          }
-
-          return brightness;
-       }""",
+block_lighter = replace_java_method(
     block_lighter,
-    count=1,
+    "public void disable() {",
+    """public void disable() {
+   this.enabled = false;
+   this.positionCache.clear();
+}""",
+    "BlockModelLighter.Cache.disable()",
 )
-if shade_replaced != 1:
-    raise SystemExit("expected one BlockModelLighter.Cache.getShadeBrightness() method, found " + str(shade_replaced))
+block_lighter = replace_java_method(
+    block_lighter,
+    "public float getShadeBrightness(final BlockState state, final BlockAndTintGetter level, final BlockPos pos) {",
+    """public float getShadeBrightness(final BlockState state, final BlockAndTintGetter level, final BlockPos pos) {
+   long key = pos.asLong();
+   if (this.enabled) {
+      float cached = this.positionCache.getShadeBrightness(key);
+      if (!Float.isNaN(cached)) {
+         return cached;
+      }
+   }
+
+   float brightness = state.getShadeBrightness(level, pos);
+   if (this.enabled) {
+      this.positionCache.putShadeBrightness(key, brightness);
+   }
+
+   return brightness;
+}""",
+    "BlockModelLighter.Cache.getShadeBrightness()",
+)
 write(block_lighter_rel, block_lighter)
 
 # V38-T: cache resolver identity -> tint row in the reusable worker region. This
