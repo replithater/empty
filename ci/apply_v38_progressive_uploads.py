@@ -1053,7 +1053,107 @@ worker_region = replace_once(
 \t}""",
     "use cached world-coordinate bounds for the prechecked center fluid fast path",
 )
+# V38-AY: traverse the captured center palette with the exact X/Y/Z loop strides
+# used by SectionCompiler (X is innermost) instead of rebuilding a 3D array index
+# from world coordinates for every one of the 4,096 center cells.
+center_palette_cursor_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/CenterPaletteCellCursor.java"
+center_palette_cursor_source = (engine_source_dir / "CenterPaletteCellCursor.java").read_text()
+write(center_palette_cursor_rel, center_palette_cursor_source)
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_center_palette_cell_cursor.py")],
+    check=True,
+)
+
+center_palette_method = """\tpublic int getCenterPaletteIndex(final int wx, final int wy, final int wz) {
+\t\tint x = wx - (this.snap.sectionX << 4) + 1;
+\t\tint y = wy - (this.snap.sectionY << 4) + 1;
+\t\tint z = wz - (this.snap.sectionZ << 4) + 1;
+\t\treturn this.snap.blockStateIndices[(x * SectionSnapshot.VOLUME_DIM + y) * SectionSnapshot.VOLUME_DIM + z];
+\t}"""
+center_palette_method_with_cell = center_palette_method + """
+
+\t/**
+\t * Reads a center palette index from a precomputed volume-cell offset. The caller must
+\t * provide an offset produced by CenterPaletteCellCursor for the center 16-cube.
+\t */
+\tpublic int getCenterPaletteIndexAtCell(final int cell) {
+\t\treturn this.snap.blockStateIndices[cell];
+\t}"""
+worker_region = replace_once(
+    worker_region,
+    center_palette_method,
+    center_palette_method_with_cell,
+    "add direct center palette lookup by precomputed volume-cell offset",
+)
 write(worker_region_rel, worker_region)
+
+section_compiler_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionCompiler.java"
+section_compiler = read(section_compiler_rel)
+section_compiler = replace_once(
+    section_compiler,
+    "import net.lax1dude.eaglercraft.v1_8.mesh.WorkerRenderSectionRegion;\n",
+    "import net.lax1dude.eaglercraft.v1_8.mesh.WorkerRenderSectionRegion;\nimport net.lax1dude.eaglercraft.v1_8.mesh.CenterPaletteCellCursor;\n",
+    "import center palette cell cursor",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "      BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();\n      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {",
+    "      BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();\n      int workerPaletteCellBase = CenterPaletteCellCursor.FIRST_CENTER_CELL_INDEX;\n      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {",
+    "initialize the worker palette cell cursor without changing compiler loop headers",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {",
+    "      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {\n         int workerPaletteCellRowBase = workerPaletteCellBase;\n         if (workerRegion != null) {\n            workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE;\n         }",
+    "advance the worker palette Z cell cursor in the loop body",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY) {",
+    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY) {\n            int workerPaletteCell = workerPaletteCellRowBase;\n            if (workerRegion != null) {\n               workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE;\n            }",
+    "advance the worker palette Y row cursor in the loop body",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "            for (int blockX = minBlockX; blockX < minBlockX + 16; ++blockX) {",
+    "            for (int blockX = minBlockX; blockX < minBlockX + 16; ++blockX) {",
+    "retain original x-fastest worker compile loop",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "workerRegion.getCenterPaletteIndex(blockX, blockY, blockZ)",
+    "workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell)",
+    "replace per-cell center palette coordinate arithmetic with cursor lookup",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);",
+    """int paletteIndex;
+                if (workerRegion == null) {
+                   paletteIndex = -1;
+                } else {
+                   paletteIndex = workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);
+                   workerPaletteCell += CenterPaletteCellCursor.X_STRIDE;
+                }""",
+    "keep palette cursor work on the worker compile path only",
+)
+write(section_compiler_rel, section_compiler)
+
+# Keep the V35 source guard aligned with the new center-only cell-offset lookup.
+# Its original assertion named the prior world-coordinate call, which this cursor
+# deliberately replaces while preserving the center/neighbor bounds contract.
+worker_source_guard_rel = "tools/v35-worker-scratch-tests/source-guards.py"
+worker_source_guard = read(worker_source_guard_rel)
+worker_source_guard = replace_once(
+    worker_source_guard,
+    """need("workerRegion.getCenterPaletteIndex(blockX, blockY, blockZ)" in sc,
+     "worker center-cell lookup avoids generic neighbor bounds checks")""",
+    """need("workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell)" in sc
+     and "workerPaletteCell += CenterPaletteCellCursor.X_STRIDE" in sc,
+     "worker center-cell lookup avoids generic neighbor bounds checks")""",
+    "update V35 center-cell source guard for incremental palette cursor",
+)
+write(worker_source_guard_rel, worker_source_guard)
 
 # Compile/run the exhaustive equivalence regression for the combined predicate.
 volume_bounds_test_rel = "tools/v37-gpu-upload-budget-tests/VolumeCellBoundsTest.java"
@@ -2496,6 +2596,8 @@ dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/Sec
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
 worker_fluid_policy = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerFluidLookupPolicy.java").read_text()
+section_compiler = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionCompiler.java").read_text()
+center_palette_cursor = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/CenterPaletteCellCursor.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 byte_buffer_builder = (root / "game/src/main/java/com/mojang/blaze3d/vertex/ByteBufferBuilder.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
@@ -2566,6 +2668,13 @@ assert "this.centerMaxExclusiveX = this.centerMinX + SectionSnapshot.VOLUME_DIM 
 assert "this.centerMaxExclusiveX = this.centerMinX;" in worker_region, "clear must invalidate the cached X center bound"
 assert "this.centerMaxExclusiveY = this.centerMinY;" in worker_region, "clear must invalidate the cached Y center bound"
 assert "this.centerMaxExclusiveZ = this.centerMinZ;" in worker_region, "clear must invalidate the cached Z center bound"
+assert "getCenterPaletteIndexAtCell(final int cell)" in worker_region, "worker region must expose the direct palette-cell lookup"
+assert "getCenterPaletteIndexAtCell(workerPaletteCell)" in section_compiler, "section compiler must use the incremental cell cursor"
+assert "getCenterPaletteIndex(blockX, blockY, blockZ)" not in section_compiler, "world-coordinate palette index calculation remains in the worker compile loop"
+assert "workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE" in section_compiler, "worker palette cursor must advance one Z cell per outer loop"
+assert "workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE" in section_compiler, "worker palette cursor must advance one Y row per middle loop"
+assert "workerPaletteCell += CenterPaletteCellCursor.X_STRIDE" in section_compiler, "worker palette cursor must advance one X column per inner loop"
+assert "FIRST_CENTER_CELL_INDEX" in center_palette_cursor and "X_STRIDE" in center_palette_cursor and "Y_STRIDE" in center_palette_cursor, "center palette cursor constants are incomplete"
 assert "isPrecheckedFluidlessCenterPosition" in worker_fluid_policy, "world-coordinate fluid predicate helper was not overlaid"
 fluid_lookup_start = worker_region.index("public FluidState getFluidState(final BlockPos pos) {")
 fluid_lookup_end = worker_region.index("\n\t}", fluid_lookup_start)
@@ -2908,6 +3017,7 @@ print("V38-K translucent quad indices now use allocation-free primitive writers.
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-AV WorkerRenderSectionRegion bypasses palette fluid lookups for the prechecked center section and preserves neighbor fallback.")
 print("V38-AW WorkerRenderSectionRegion checks cached world-coordinate center bounds before neighbor-cell indexing.")
+print("V38-AY SectionCompiler advances center-palette volume-cell offsets by precomputed X/Y/Z strides.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
