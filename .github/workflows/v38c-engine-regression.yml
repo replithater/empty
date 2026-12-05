@@ -10,6 +10,7 @@ on:
     branches:
       - "engine/skip-bufferbuilder-noop-vertex-finalization"
       - "engine/cache-worker-section-origin"
+      - "engine/cache-snapshot-arrays-pr45"
       - "engine/chunk-result-install-fairness"
       - "engine/staged-upload-round-robin"
       - "engine/constant-time-worker-result-queues"
