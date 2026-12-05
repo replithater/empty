@@ -71,6 +71,7 @@ public final class WorkerResultInstallPolicyTest {
       check(policy.isEmpty(), "urgent-only queue drains completely");
 
       // A large priority backlog still gives a late normal result a bounded service slot.
+      policy.reset();
       for (int i = 0; i < 50_000; ++i) {
          policy.enqueue(new Result("bulk-" + i, true, false));
       }
