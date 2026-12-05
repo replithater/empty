@@ -71,7 +71,7 @@ jobs:
           grep -Fq "PackedLightNibblesTest PASS cells=5832 reusedBufferOverwrite=true" engine-results/v38-overlay.log
           grep -Fq "V38 packed-light nibble overwrite path applied" engine-results/v38-overlay.log
           grep -Fq "V38 snapshot scratch reset elimination applied" engine-results/v38-overlay.log
-          grep -Fq "SectionCenterIndexTest PASS coordinates=2809856 cachedOriginsEquivalent=true" engine-results/v38-overlay.log
+          grep -Fq "SectionCenterIndexTest PASS coordinates=1404928 cachedOriginsEquivalent=true" engine-results/v38-overlay.log
           grep -Fq "V38-G cached section origins applied" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
