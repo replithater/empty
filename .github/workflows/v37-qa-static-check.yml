@@ -158,6 +158,14 @@ jobs:
           python3 -m py_compile ci/test_v38_mesh_sort_index_writer.py
           python3 ci/test_v38_mesh_sort_index_writer.py
 
+      - name: Compile and run V38 center-palette cell cursor regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_center_palette_cell_cursor.py
+          python3 ci/test_v38_center_palette_cell_cursor.py
+          grep -Fq "FIRST_CENTER_CELL_INDEX" ci/engine/CenterPaletteCellCursor.java
+          grep -Fq "getCenterPaletteIndexAtCell(workerPaletteCell)" ci/apply_v38_progressive_uploads.py
+
       - name: Compile and run V38 worker volume-bounds equivalence regression
         run: |
           set -euo pipefail
