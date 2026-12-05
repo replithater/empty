@@ -33,6 +33,10 @@ def prioritizeGoogleMirror = { repositories, String scope ->
     if (repositories.isEmpty() || repositories.first().name != "GoogleMavenCentralMirror") {
         throw new GradleException("Google Maven Central mirror was not first in " + scope)
     }
+    if (scope == "pluginManagement"
+            && repositories.findByName("Gradle Central Plugin Repository") == null) {
+        throw new GradleException("Gradle Plugin Portal fallback is missing from pluginManagement")
+    }
     println("[ci-maven-mirror] prioritized Google Maven Central mirror for " + scope)
 }
 
