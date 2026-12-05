@@ -232,7 +232,8 @@ jobs:
           # rate-limited endpoint. Keep the Gradle Plugin Portal configured by the
           # handoff settings for plugin marker resolution and use the mirror for
           # plugin transitive dependencies, buildscript dependencies, and project deps.
-          INIT_GRADLE="$RUNNER_TEMP/v37-maven-central-mirror.init.gradle"
+          INIT_GRADLE="$HOME/.gradle/init.d/v37-maven-central-mirror.init.gradle"
+          mkdir -p "$(dirname "$INIT_GRADLE")"
           cat > "$INIT_GRADLE" <<'GRADLE'
           gradle.beforeSettings { settings ->
             settings.pluginManagement.repositories {
@@ -257,8 +258,7 @@ jobs:
             }
           }
           GRADLE
-          export GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }-I $INIT_GRADLE"
-          echo "Configured Google Maven Central mirror for Gradle plugin, buildscript, and project dependencies."
+          echo "Configured Google Maven Central mirror through Gradle's init.d hook."
           echo "Gradle init script: $INIT_GRADLE"
 
           # Maven Central intermittently rate-limits TeaVM metadata/artifacts. Preserve
