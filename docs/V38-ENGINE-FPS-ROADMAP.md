@@ -161,6 +161,7 @@ Then prioritize the highest measured inclusive CPU cost. Candidate areas: repeat
 | V38-AR (#51) | Reuse palette backing array and send active prefix | Removes per-snapshot palette array copy | Codec byte equivalence, active-prefix worker/table coverage, gameplay and paired A/B | Pending clean qualification |
 | V38-AS (#52) | Pool block-entity candidate arrays with leases | Fewer per-snapshot long-array allocations | Async ownership, exactly-once release, cancel/error/fallback tests + full suite + paired A/B | Pending clean qualification |
 | Compact tint-row experiment | Store sparse tint values and rank table in worker instead of four dense rows | Lower worker heap/GC on sparse sections; possible lookup CPU tradeoff | Dense-vs-sparse lookup equivalence, memory profile, tint-heavy benchmark | Experimental; not accepted |
+| V38-AU (#55) | Replace 64-entry linear block-entity buffer pool scan with seven geometric capacity buckets | Bounded best-fit lookup: at most seven bucket probes; same lease semantics and retention cap | Bucket selection/reuse/bounds tests + full engine replay + paired A/B | Pending |
 | Staged upload scan (#50) | Bound queue scan per render turn | Lower frame spikes under upload backlog | Per-layer backlog age, p95/p99 frame time, failure/cancellation tests | Pending |
 
 ## 6. Required per-PR checklist
@@ -184,6 +185,7 @@ Then prioritize the highest measured inclusive CPU cost. Candidate areas: repeat
 4. Re-run the complete paired qualification on the final #52 stack.
 5. Only then decide whether V38-AP/AQ/AR/AS should remain, be split, or be reverted based on measured frame time and allocation behavior.
 6. Continue the compact tint-row experiment on its own branch; do not stack it into the candidate release until its sparse-vs-dense crossover and lookup cost are measured.
+7. Validate V38-AU bucketed candidate buffer lookup under full engine and paired renderer qualification; retain it only if it reduces allocator cost without increasing memory or backlog.
 
 ---
 
@@ -208,3 +210,14 @@ No complete, clean 12-pair benchmark report has yet been accepted as evidence. D
 - **PR #53:** roadmap remains an open draft on main.
 
 The compact tint-row experiment has no accepted runtime result. Its added rank lookup may trade worker CPU for heap reduction; retain it only if the paired benchmark and memory/GC evidence justify that trade.
+
+
+## 10. Live execution update — 2026-12-05 16:39 UTC
+
+- **PR #54 / V38-AT compact worker tint rows:** full V38 engine regression run #158 passed, including all V31–V37 source suites and GPU upload integration; fast QA run #190 passed. Paired qualification run #89 is pending. This is source/regression success, not yet a measured FPS or end-to-end gameplay win.
+- **PR #55 / V38-AU bucketed block-entity candidate pool:** open draft, stacked on #52. Fast QA run #191 passed. Full V38 run #159 and paired qualification run #90 are in progress. The allocator now probes at most seven geometric capacity buckets rather than scanning up to 64 retained arrays.
+- **PR #52 / V38-AS:** full V38 run #148 and fast run #180 passed. Qualification #79 is still in standalone paired build step 17; gameplay/A-B outcomes are not yet known.
+- **PR #51 qualification #56:** both standalone HTML builds passed; gameplay step 21 failed, and the A/B step 22 is still in progress. Treat any eventual A/B report as diagnostic only until gameplay passes.
+- **PR #53:** roadmap documentation remains an open draft on main.
+
+No clean full gameplay-plus-12-pair performance report has been accepted. Hosted headless/software-renderer measurements remain relative-only and cannot support physical-GPU FPS claims.
