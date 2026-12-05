@@ -1,4 +1,4 @@
-name: V38-C per-arena staged upload regression
+name: V38 renderer and worker hot-path regression
 
 on:
   push:
@@ -58,7 +58,7 @@ concurrency:
 
 jobs:
   regression:
-    name: Apply V38 overlays and verify per-arena upload fairness
+    name: Apply V38 overlays and verify renderer/worker regressions
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -183,6 +183,7 @@ jobs:
                -o -name "MeshJobCodec.java" \
                -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
+               -o -name "TintMaskCounter.java" \
                -o -name "TintMaskValueWriter.java" \
                -o -name "TintResolverRowCache.java" \
                -o -name "TintMaskValueReader.java" \
