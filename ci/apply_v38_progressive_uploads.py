@@ -849,6 +849,7 @@ worker_region = replace_once(
     worker_region,
     """\tprivate int volOriginZ;""",
     """\tprivate int volOriginZ;
+\tprivate TintMaskValueRow[] tintValueRows;
 \tprivate static final ColorResolver[] TINT_RESOLVERS = new ColorResolver[] {
 \t\t\tBiomeColors.GRASS_COLOR_RESOLVER,
 \t\t\tBiomeColors.FOLIAGE_COLOR_RESOLVER,
@@ -863,6 +864,7 @@ worker_region = replace_once(
     """\t\tthis.snap = snap;
 \t\tint[] palette = snap.blockStatePalette;""",
     """\t\tthis.snap = snap;
+\t\tthis.tintValueRows = snap.tintValueRows;
 \t\tthis.tintResolverRowCache.reset();
 \t\tint[] palette = snap.blockStatePalette;""",
     "reset resolver cache when loading next worker snapshot",
@@ -903,13 +905,14 @@ worker_region = replace_once(
 \t\tthis.cardinal = null;""",
     """\t\tthis.snap = null;
 \t\tthis.cardinal = null;
+\t\tthis.tintValueRows = null;
 \t\tthis.tintResolverRowCache.reset();""",
     "release cached resolver reference when clearing worker region",
 )
 worker_region = replace_once(
     worker_region,
     "int row = resolverRow(resolver);",
-    "int row = this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS);",
+    "int row = this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS, this.tintValueRows);",
     "use cached resolver row in worker tint lookup",
 )
 worker_region = replace_once(
@@ -931,6 +934,12 @@ worker_region = replace_once(
 \t}""",
     "",
     "remove repeated resolver identity comparison chain",
+)
+worker_region = replace_once(
+    worker_region,
+    "return this.snap.tints[row][cell];",
+    "return this.tintResolverRowCache.lastValues.get(cell);",
+    "use rank-indexed sparse or direct dense tint view",
 )
 write(worker_region_rel, worker_region)
 
@@ -1150,6 +1159,10 @@ tint_mask_reader_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/Ti
 tint_mask_reader_source = (engine_source_dir / "TintMaskValueReader.java").read_text()
 write(tint_mask_reader_rel, tint_mask_reader_source)
 
+tint_mask_value_row_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueRow.java"
+tint_mask_value_row_source = (engine_source_dir / "TintMaskValueRow.java").read_text()
+write(tint_mask_value_row_rel, tint_mask_value_row_source)
+
 mesh_job_codec = read(mesh_job_codec_rel)
 mesh_job_codec = replace_once(
     mesh_job_codec,
@@ -1178,6 +1191,30 @@ mesh_job_codec = replace_once(
 )
 mesh_job_codec = replace_once(
     mesh_job_codec,
+    "int[][] tints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];",
+    "TintMaskValueRow[] tintValueRows = new TintMaskValueRow[SectionSnapshot.TINT_RESOLVER_COUNT];",
+    "replace dense decoded tint matrix with row-view array",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "int[] row = new int[SectionSnapshot.TINT_CELLS];\n\t\t\tTintMaskValueReader.readPresentValues(buf, mask, row, valueCount, SectionSnapshot.TINT_CELLS);",
+    "TintMaskValueRow row = TintMaskValueRow.readPresentValues(buf, mask, valueCount, SectionSnapshot.TINT_CELLS);",
+    "construct compact or dense direct tint row view",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "tints[r] = row;",
+    "tintValueRows[r] = row;",
+    "store worker tint row view",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "s.tintMask = tintMask;\n\t\ts.tints = tints;",
+    "s.tintMask = tintMask;\n\t\ts.tintValueRows = tintValueRows;\n\t\ts.tints = null;",
+    "retain worker row views and drop dense row matrix",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
     """\t\t\tint actualCount = 0;
 \t\t\tfor (int i = 0; i < mask.length; ++i) {
 \t\t\t\tactualCount += Integer.bitCount(mask[i] & 0xFF);
@@ -1189,6 +1226,26 @@ mesh_job_codec = replace_once(
     "fuse tint mask count validation into decode traversal",
 )
 write(mesh_job_codec_rel, mesh_job_codec)
+
+# Compile/run compact sparse worker tint-row decoding and dense direct-lookup equivalence.
+tint_mask_value_row_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskValueRowTest.java"
+tint_mask_value_row_test = (engine_source_dir / "TintMaskValueRowTest.java").read_text()
+write(tint_mask_value_row_test_rel, tint_mask_value_row_test)
+with tempfile.TemporaryDirectory(prefix="tint-mask-value-row-") as temp_dir:
+    tint_mask_value_reader_path = ROOT / tint_mask_reader_rel
+    tint_mask_value_row_path = ROOT / tint_mask_value_row_rel
+    tint_mask_value_row_test_path = ROOT / tint_mask_value_row_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(tint_mask_value_reader_path), str(tint_mask_value_row_path),
+         str(tint_mask_value_row_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.lax1dude.eaglercraft.v1_8.mesh.TintMaskValueRowTest"],
+        check=True,
+    )
+print("V38-AT compact sparse worker tint rows preserve exact dense lookup semantics.")
 
 # Compile/run sparse/dense decode equivalence, partial-tail, and fused count-validation tests.
 subprocess.run(
@@ -1600,6 +1657,13 @@ section_snapshot = replace_once(
     "public int[][] sparseTintValues;\n\t/** Active value count for each sparse tint row; backing rows may retain spare capacity. */\n\tpublic int[] sparseTintValueCounts;",
     "add active sparse tint row counts",
 )
+section_snapshot = replace_once(
+    section_snapshot,
+    "public int[][] tints;",
+    "public int[][] tints;\n\t/** Decoded worker tint rows; sparse rows keep compact values and byte-rank metadata. */\n\tpublic TintMaskValueRow[] tintValueRows;",
+    "add compact worker tint row view matrix",
+)
+
 section_snapshot = replace_once(
     section_snapshot,
     "public int[] blockStatePalette;",
@@ -2779,9 +2843,14 @@ mesh_worker_runtime = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
 tint_mask_reader = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueReader.java").read_text()
+tint_mask_value_row = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueRow.java").read_text()
+tint_resolver_cache = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintResolverRowCache.java").read_text()
 section_snapshot = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
 block_entity_pool = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/BlockEntityPositionBufferPool.java").read_text()
+decode_tints_start = mesh_job_codec.index("TintMaskValueRow[] tintValueRows = new TintMaskValueRow[SectionSnapshot.TINT_RESOLVER_COUNT];")
+decode_tints_end = mesh_job_codec.index("s.tintMask = tintMask;", decode_tints_start)
+decode_tints_section = mesh_job_codec[decode_tints_start:decode_tints_end]
 
 assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
 assert "remainingBytes()" in budget and "remainingAllocations()" in budget, "strict budget must expose remaining allowance"
@@ -2825,7 +2894,20 @@ assert "IntConsumer" not in mesh_data, "per-index consumer lambda remains"
 assert "if ((x | y | z) < 0 || x >= SectionSnapshot.VOLUME_DIM" in worker_region, "worker volume lookup must combine negative coordinate checks"
 assert "if ((rx | ry | rz) < 0 || rx >= SectionSnapshot.TINT_DIM" in worker_region, "worker tint lookup must combine negative coordinate checks"
 assert "private final TintResolverRowCache tintResolverRowCache = new TintResolverRowCache();" in worker_region, "worker region must own a reusable resolver identity cache"
-assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS)" in worker_region, "worker tint lookup must use cached resolver rows"
+assert "public TintMaskValueRow[] tintValueRows;" in section_snapshot, "snapshot must expose compact worker tint row views"
+assert "TintMaskValueRow[] tintValueRows = new TintMaskValueRow[SectionSnapshot.TINT_RESOLVER_COUNT];" in mesh_job_codec, "decoder must construct row views rather than a dense matrix"
+assert "TintMaskValueRow row = TintMaskValueRow.readPresentValues(buf, mask, valueCount, SectionSnapshot.TINT_CELLS);" in mesh_job_codec, "decoder must select compact sparse or dense direct representation"
+assert "tintValueRows[r] = row;" in mesh_job_codec and "s.tintValueRows = tintValueRows;" in mesh_job_codec, "decoder must populate and retain all tint row views"
+assert "s.tints = null;" in mesh_job_codec, "worker snapshot must not retain the full dense tint matrix"
+assert "private TintMaskValueRow[] tintValueRows;" in worker_region and "this.tintValueRows = snap.tintValueRows;" in worker_region, "worker region must bind decoded tint row views"
+assert "this.tintValueRows = null;" in worker_region, "worker clear must drop tint row-view references"
+assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS, this.tintValueRows)" in worker_region, "resolver cache must bind the active row view"
+assert "this.tintResolverRowCache.lastValues.get(cell)" in worker_region, "worker tint lookup must use compact/dense row view"
+assert "TintMaskValueRow lastValues;" in tint_resolver_cache and "this.lastValues = null;" in tint_resolver_cache, "resolver cache must release its row view on reset"
+assert "prefixCounts[byteIndex]" in tint_mask_value_row and "Integer.bitCount(maskByte & (bit - 1))" in tint_mask_value_row, "sparse tint lookup must use constant-time byte-rank metadata"
+assert "valueCount > (tintCellCount >>> 1)" in tint_mask_value_row, "dense tint rows must retain direct indexing above the density threshold"
+assert "int[] row = new int[SectionSnapshot.TINT_CELLS];" not in decode_tints_section, "worker decoder must not expand all rows to 5,832 integers"
+assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS, this.tintValueRows)" in worker_region, "worker tint lookup must use the cached compact/dense row view"
 assert "this.tintResolverRowCache.reset();" in worker_region, "worker resolver cache must reset on load and clear"
 assert "private static int resolverRow(" not in worker_region, "old four-way resolver identity chain remains"
 assert "BiomeColors.GRASS_COLOR_RESOLVER" in worker_region and "BiomeColors.WATER_COLOR_RESOLVER" in worker_region, "cached resolver order must include all four tint resolvers"
@@ -2861,10 +2943,7 @@ assert "byteCount > activeCount - next" in tint_writer and "if (next != activeCo
 assert "int fullBytes = tintCellCount >>> 3;" in tint_writer and "int tailBits = tintCellCount & 7;" in tint_writer, "tint mask byte prefix and partial tail must be split before iteration"
 assert "if (cell < tintCellCount)" not in tint_writer, "per-set-bit tint cell bounds branch remains"
 assert "sparse ? row[next++] : row[cell]" not in tint_writer, "per-set-bit sparse/dense mode branch remains"
-decode_tints_start = mesh_job_codec.index("int[][] tints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];")
-decode_tints_end = mesh_job_codec.index("s.tintMask = tintMask;", decode_tints_start)
-decode_tints_section = mesh_job_codec[decode_tints_start:decode_tints_end]
-assert "TintMaskValueReader.readPresentValues(buf, mask, row, valueCount, SectionSnapshot.TINT_CELLS);" in decode_tints_section, "job decoder must use density-aware tint mask reader"
+assert "TintMaskValueRow.readPresentValues(buf, mask, valueCount, SectionSnapshot.TINT_CELLS)" in decode_tints_section, "job decoder must construct the compact/dense tint row view"
 assert "for (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i)" not in decode_tints_section, "legacy dense per-cell tint decode remains"
 assert "actualCount" not in decode_tints_section, "separate tint mask bit-count pass remains"
 assert "Integer.bitCount" not in decode_tints_section, "separate tint mask bit-count traversal remains"
@@ -3223,5 +3302,5 @@ print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during mark
 print("V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool.")
 print("V38-AR SectionSnapshotBuilder reuses its palette backing array and sends only the active ID prefix.")
 print("V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion.")
-print("V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion.")
+print("V38-AT MeshJobCodec stores sparse worker tint rows compactly with byte-rank lookup and keeps dense rows directly indexed.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")

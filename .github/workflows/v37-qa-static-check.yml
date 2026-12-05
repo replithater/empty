@@ -157,6 +157,12 @@ jobs:
           python3 -m py_compile ci/test_v38_tint_resolver_row_cache.py
           python3 ci/test_v38_tint_resolver_row_cache.py
 
+      - name: Compile and run V38 compact worker tint-row equivalence regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_tint_mask_value_row.py
+          python3 ci/test_v38_tint_mask_value_row.py
+
       - name: Compile and run V38 density-aware tint decode regression
         run: |
           set -euo pipefail
