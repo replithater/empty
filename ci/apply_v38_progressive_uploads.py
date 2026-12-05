@@ -918,8 +918,36 @@ if "workerResultQueue" in dispatcher:
     raise SystemExit("legacy workerResultQueue reference remains after constant-time lane migration")
 write(dispatcher_rel, dispatcher)
 
+# V38-L: retain sparse tint row capacity in the bounded two-entry snapshot scratch pool.
+sparse_tint_helper_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SparseTintRowBuffer.java"
+write(sparse_tint_helper_rel, (engine_source_dir / "SparseTintRowBuffer.java").read_text())
+
+sparse_tint_test_rel = "tools/v37-gpu-upload-budget-tests/SparseTintRowBufferTest.java"
+write(sparse_tint_test_rel, (engine_source_dir / "SparseTintRowBufferTest.java").read_text())
+with tempfile.TemporaryDirectory(prefix="sparse-tint-row-buffer-") as temp_dir:
+    sparse_tint_helper_path = ROOT / sparse_tint_helper_rel
+    sparse_tint_test_path = ROOT / sparse_tint_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(sparse_tint_helper_path), str(sparse_tint_test_path)],
+        check=True,
+    )
+    subprocess.run(["java", "-cp", temp_dir, "SparseTintRowBufferTest"], check=True)
+
 # V38-E: packed-light scratch arrays are filled sequentially, so the even cell can
 # overwrite each packed byte and the odd cell can set its high nibble without pre-clearing.
+section_snapshot_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java"
+section_snapshot = read(section_snapshot_rel)
+section_snapshot = replace_once(
+    section_snapshot,
+    """\tpublic int[][] sparseTintValues;""",
+    """\tpublic int[][] sparseTintValues;
+\t/** Active value count for each sparse tint row; backing rows may have spare capacity. */
+\tpublic int[] sparseTintValueCounts;""",
+    "add active sparse tint row counts",
+)
+write(section_snapshot_rel, section_snapshot)
+
 packed_light_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/PackedLightNibbles.java"
 packed_light_source = (engine_source_dir / "PackedLightNibbles.java").read_text()
 write(packed_light_rel, packed_light_source)
@@ -969,6 +997,80 @@ snapshot_builder, light_writer_changes = re.subn(
 )
 if light_writer_changes != 1:
     raise SystemExit(f"expected one packed-light writer to replace, found {light_writer_changes}")
+# Reuse row backing capacity across jobs; the active count keeps stale tail values invisible.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\tfinal int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];""",
+    """\t\tfinal int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];
+\t\tfinal int[] sparseTintValueCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];""",
+    "add reusable sparse tint active counts",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """SectionSnapshot.TINT_MASK_BYTES * SectionSnapshot.TINT_RESOLVER_COUNT
+\t\t\t\t+ SectionSnapshot.BIOME_QUART_CELLS * Integer.BYTES""",
+    """SectionSnapshot.TINT_MASK_BYTES * SectionSnapshot.TINT_RESOLVER_COUNT
+\t\t\t\t+ SectionSnapshot.TINT_RESOLVER_COUNT * Integer.BYTES
+\t\t\t\t+ SectionSnapshot.BIOME_QUART_CELLS * Integer.BYTES""",
+    "account for active sparse tint counts in fixed scratch bytes",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\ts.sparseTintValues = this.sparseTints;""",
+    """\t\ts.sparseTintValues = this.sparseTints;
+\t\ts.sparseTintValueCounts = this.sparseTintValueCounts;""",
+    "bind sparse tint active counts",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\tArrays.fill(scratch.sparseTints, null);""",
+    """\t\tsnapshot.sparseTintValues = null;
+\t\tsnapshot.sparseTintValueCounts = null;""",
+    "release snapshot aliases while retaining scratch row capacity",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\t\tsparseTints[r] = captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ);""",
+    """\t\t\tsparseTints[r] = captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r],
+\t\t\t\t\tvolOriginX, volOriginY, volOriginZ, sparseTints[r], scratch.sparseTintValueCounts, r);""",
+    "capture into reusable tint row",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\t\tint[] row = new int[count];
+\t\t\tint next = 0;""",
+    """\t\t\tint[] row = SparseTintRowBuffer.ensureCapacity(reusableRow, count);
+\t\t\tint next = 0;""",
+    "grow sparse tint row only when capacity is insufficient",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\tstatic int[] captureTintValues(final byte[] mask, final BlockAndTintGetter region, final BlockPos.MutableBlockPos pos,
+\t\t\tfinal ColorResolver resolver, final int volOriginX, final int volOriginY, final int volOriginZ) {""",
+    """\tstatic int[] captureTintValues(final byte[] mask, final BlockAndTintGetter region, final BlockPos.MutableBlockPos pos,
+\t\t\tfinal ColorResolver resolver, final int volOriginX, final int volOriginY, final int volOriginZ,
+\t\t\tfinal int[] reusableRow, final int[] countOut, final int countIndex) {""",
+    "accept reusable row and active count slot",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\tif (count == 0) {
+\t\t\treturn EMPTY_TINTS;
+\t\t}""",
+    """\t\tcountOut[countIndex] = count;
+\t\tif (count == 0) {
+\t\t\treturn reusableRow == null ? EMPTY_TINTS : reusableRow;
+\t\t}""",
+    "retain empty rows and publish their active count",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\treturn row;
+\t}""",
+    """\t\treturn row;
+\t}""",
+    "verify sparse tint writer return",
+)
 write(snapshot_builder_rel, snapshot_builder)
 
 # V38-I: bind snapshot backing arrays once per region load instead of following
@@ -1021,6 +1123,30 @@ write(worker_region_rel, worker_region)
 # per-result arrays just to carry MeshData and ByteBuffer references between passes.
 result_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java"
 result_codec = read(result_codec_rel)
+result_codec = replace_once(
+    result_codec,
+    """\t\tint[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];""",
+    """\t\tif (sparseTints && s.sparseTintValueCounts != null
+\t\t\t\t&& s.sparseTintValueCounts.length != SectionSnapshot.TINT_RESOLVER_COUNT) {
+\t\t\tthrow new IllegalArgumentException("sparseTintValueCounts must be " + SectionSnapshot.TINT_RESOLVER_COUNT + " rows");
+\t\t}
+\t\tint[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];""",
+    "validate sparse tint active-count array dimension",
+)
+result_codec = replace_once(
+    result_codec,
+    """\t\t\tif (s.sparseTintValues[r] == null || s.sparseTintValues[r].length != tintCounts[r]) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must be " + tintCounts[r] + " values");
+\t\t\t}""",
+    """\t\t\tint activeCount = s.sparseTintValueCounts == null
+\t\t\t\t\t? (s.sparseTintValues[r] == null ? -1 : s.sparseTintValues[r].length)
+\t\t\t\t\t: s.sparseTintValueCounts[r];
+\t\t\tif (s.sparseTintValues[r] == null || activeCount != tintCounts[r]
+\t\t\t\t\t|| s.sparseTintValues[r].length < activeCount) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must contain " + tintCounts[r] + " active values");
+\t\t\t}""",
+    "validate active tint values independently of backing capacity",
+)
 result_codec = replace_once(
     result_codec,
     """\t\tMeshData[] meshes = new MeshData[LAYERS.length];
@@ -1506,8 +1632,19 @@ assert "Arrays.fill(this.skyLight" not in snapshot_builder, "redundant sky-light
 assert "Arrays.fill(this.biomeQuartIds" not in snapshot_builder, "constant-zero biome IDs should not be cleared each snapshot"
 assert not re.search(r"\b(?:this\.)?biomeQuartIds\s*\[[^\]]+\]\s*(?:=|\+=|\|=|&=)", snapshot_builder), "biome ID scratch must remain immutable zeroes"
 assert "Arrays.fill(this.sparseTints" not in snapshot_builder, "sparse tint references should not be cleared twice"
-assert "Arrays.fill(scratch.sparseTints, null)" in snapshot_builder, "release must clear sparse tint references before pooling scratch"
+assert "snapshot.sparseTintValues = null;" in snapshot_builder, "release must drop the snapshot alias before pooling scratch"
+assert "snapshot.sparseTintValueCounts = null;" in snapshot_builder, "release must drop the active-count alias before pooling scratch"
+assert "sparseTintValueCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT]" in snapshot_builder, "scratch must retain active counts for sparse tint capacity rows"
+assert "SparseTintRowBuffer.ensureCapacity(reusableRow, count)" in snapshot_builder, "sparse tint rows must reuse capacity"
+assert "Arrays.fill(scratch.sparseTints, null)" not in snapshot_builder, "sparse tint capacity must remain pooled"
+assert "int[] sparseTintValueCounts;" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text(), "snapshot active-count field is missing"
 assert "sparseTints[r] = captureTintValues" in snapshot_builder, "every sparse tint row must be overwritten during build"
+assert "sparseTintValueCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT]" in snapshot_builder
+assert "countOut[countIndex] = count;" in snapshot_builder, "active tint prefix length must be recorded on each build"
+assert "final int[] reusableRow, final int[] countOut, final int countIndex" in snapshot_builder, "sparse tint capture must accept its reusable row"
+assert "SparseTintRowBuffer.ensureCapacity(reusableRow, count)" in snapshot_builder, "sparse tint row capacity must only grow when needed"
+assert "activeCount != tintCounts[r]" in result_codec and "length < activeCount" in result_codec, "codec must serialize only the active sparse tint prefix"
+assert "sparseTintValueCounts.length != SectionSnapshot.TINT_RESOLVER_COUNT" in result_codec, "codec must validate active-count array shape"
 assert "private int[] blockStateIndices;" in worker_region, "worker region must cache the block-state index array"
 assert "private byte[] blockLightNibbles;" in worker_region, "worker region must cache block-light bytes"
 assert "private byte[] skyLightNibbles;" in worker_region, "worker region must cache sky-light bytes"
@@ -1561,3 +1698,4 @@ print("V38-H consecutive block-state tint-source cache applied.")
 print("V38-I worker region snapshot array views cached on load and released on clear.")
 print("V38-J worker region tint table cached on load and released on clear.")
 print("V38-K mesh result encoder reuses the layer map and removes temporary reference arrays.")
+print("V38-L sparse tint row buffers retain capacity in the bounded scratch pool.")
