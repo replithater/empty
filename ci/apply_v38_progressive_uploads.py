@@ -2779,19 +2779,19 @@ snapshot_builder = replace_once(
 # Resolve the primitive map only on identity transitions, preserving distinct
 # state instances with equal IDs by letting the palette map canonicalize IDs.
 snapshot_builder, palette_cache_changes = re.subn(
-    r"(?m)^[ \\t]*int id = lastPaletteId;\\n[ \\t]*int pi = paletteMap\\.get\\(id\\);\\n[ \\t]*if \\(pi < 0\\) \\{\\n[ \\t]*pi = paletteList\\.size\\(\\);\\n[ \\t]*paletteMap\\.put\\(id, pi\\);\\n[ \\t]*paletteList\\.add\\(id\\);\\n[ \\t]*\\}\\n[ \\t]*indices\\[cell\\] = pi;",
-    """\\t\\t\\tif (state != lastPaletteState) {
-\\t\\t\\t\\tlastPaletteState = state;
-\\t\\t\\t\\tint id = Block.getId(state);
-\\t\\t\\t\\tlastPaletteStateIsAir = state.isAir();
-\\t\\t\\t\\tlastPaletteIndex = paletteMap.get(id);
-\\t\\t\\t\\tif (lastPaletteIndex < 0) {
-\\t\\t\\t\\t\\tlastPaletteIndex = paletteList.size();
-\\t\\t\\t\\t\\tpaletteMap.put(id, lastPaletteIndex);
-\\t\\t\\t\\t\\tpaletteList.add(id);
-\\t\\t\\t\\t}
-\\t\\t\\t}
-\\t\\t\\tindices[cell] = lastPaletteIndex;""",
+    r"(?m)^[ \t]*int id = lastPaletteId;\n[ \t]*int pi = paletteMap\.get\(id\);\n[ \t]*if \(pi < 0\) \{\n[ \t]*pi = paletteList\.size\(\);\n[ \t]*paletteMap\.put\(id, pi\);\n[ \t]*paletteList\.add\(id\);\n[ \t]*\}\n[ \t]*indices\[cell\] = pi;",
+    """\t\t\tif (state != lastPaletteState) {
+\t\t\t\tlastPaletteState = state;
+\t\t\t\tint id = Block.getId(state);
+\t\t\t\tlastPaletteStateIsAir = state.isAir();
+\t\t\t\tlastPaletteIndex = paletteMap.get(id);
+\t\t\t\tif (lastPaletteIndex < 0) {
+\t\t\t\t\tlastPaletteIndex = paletteList.size();
+\t\t\t\t\tpaletteMap.put(id, lastPaletteIndex);
+\t\t\t\t\tpaletteList.add(id);
+\t\t\t\t}
+\t\t\t}
+\t\t\tindices[cell] = lastPaletteIndex;""",
     snapshot_builder,
     count=1,
 )
