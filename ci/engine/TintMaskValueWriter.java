@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 
 /**
  * Writes the values selected by an LSB-first tint mask in ascending cell order.
- * The sparse/dense mode and partial-byte tail are handled outside the set-bit loop.
+ * Sparse row-count validation is fused into the set-bit pass; partial-byte padding is excluded.
  */
 public final class TintMaskValueWriter {
    private TintMaskValueWriter() {
@@ -27,17 +27,32 @@ public final class TintMaskValueWriter {
          int next = 0;
          for (int byteIndex = 0; byteIndex < fullBytes; ++byteIndex) {
             int bits = mask[byteIndex] & 0xFF;
-            while (bits != 0) {
-               out.putInt(row[next++]);
-               bits &= bits - 1;
+            if (bits != 0) {
+               int byteCount = Integer.bitCount(bits);
+               if (byteCount > row.length - next) {
+                  throw new IllegalArgumentException("sparse tint row length does not match mask population");
+               }
+               while (bits != 0) {
+                  out.putInt(row[next++]);
+                  bits &= bits - 1;
+               }
             }
          }
          if (tailBits != 0) {
             int bits = (mask[fullBytes] & 0xFF) & ((1 << tailBits) - 1);
-            while (bits != 0) {
-               out.putInt(row[next++]);
-               bits &= bits - 1;
+            if (bits != 0) {
+               int byteCount = Integer.bitCount(bits);
+               if (byteCount > row.length - next) {
+                  throw new IllegalArgumentException("sparse tint row length does not match mask population");
+               }
+               while (bits != 0) {
+                  out.putInt(row[next++]);
+                  bits &= bits - 1;
+               }
             }
+         }
+         if (next != row.length) {
+            throw new IllegalArgumentException("sparse tint row length does not match mask population");
          }
       } else {
          for (int byteIndex = 0; byteIndex < fullBytes; ++byteIndex) {
