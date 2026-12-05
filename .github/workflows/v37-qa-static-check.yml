@@ -131,6 +131,7 @@ jobs:
           grep -Fq "TintMaskValueReaderTest PASS" ci/engine/TintMaskValueReaderTest.java
           grep -Fq "Int2ObjectOpenHashMap" ci/apply_v38_progressive_uploads.py
           grep -Fq "workerInFlight.put(jobId, this)" ci/apply_v38_progressive_uploads.py
+          grep -Fq "CHUNK_SECTION_LAYERS = ChunkSectionLayer.values()" ci/apply_v38_progressive_uploads.py
           grep -Fq "meshworkers=1" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "meshworkers=2" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "'nomesh'" ci/v37-fps-eight-chunk-ab.mjs
