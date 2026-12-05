@@ -896,6 +896,116 @@ write(mesh_data_rel, mesh_data)
 worker_region_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java"
 worker_region = read(worker_region_rel)
 
+# V38-AX: unify the packed-light and shade-position caches into one bounded
+# primitive-key table while preserving their independent 100-entry FIFO windows.
+block_lighter_cache_rel = "game/src/main/java/net/minecraft/client/renderer/block/BlockModelLighterPositionCache.java"
+block_lighter_cache_source = (engine_source_dir / "BlockModelLighterPositionCache.java").read_text()
+write(block_lighter_cache_rel, block_lighter_cache_source)
+
+block_lighter_rel = "game/src/main/java/net/minecraft/client/renderer/block/BlockModelLighter.java"
+block_lighter = read(block_lighter_rel)
+block_lighter = replace_once(
+    block_lighter,
+    """       private final Long2IntLinkedOpenHashMap colorCache = Util.make(() -> {
+          Long2IntLinkedOpenHashMap map = new Long2IntLinkedOpenHashMap(100, 0.25F) {
+             protected void rehash(final int newN) {
+             }
+          };
+          map.defaultReturnValue(Integer.MAX_VALUE);
+          return map;
+       });
+       private final Long2FloatLinkedOpenHashMap brightnessCache = Util.make(() -> {
+          Long2FloatLinkedOpenHashMap map = new Long2FloatLinkedOpenHashMap(100, 0.25F) {
+             protected void rehash(final int newN) {
+             }
+          };
+          map.defaultReturnValue(Float.NaN);
+          return map;
+       });
+       private final LightCoordsUtil.BrightnessGetter cachedBrightnessGetter = (level, pos) -> {
+          long key = pos.asLong();
+          int cached = this.colorCache.get(key);
+          if (cached != Integer.MAX_VALUE) {
+             return cached;
+          }
+
+          int value = LightCoordsUtil.BrightnessGetter.DEFAULT.packedBrightness(level, pos);
+          if (this.colorCache.size() == 100) {
+             this.colorCache.removeFirstInt();
+          }
+
+          this.colorCache.put(key, value);
+          return value;
+       };""",
+    """       private final BlockModelLighterPositionCache positionCache = new BlockModelLighterPositionCache();
+       private final LightCoordsUtil.BrightnessGetter cachedBrightnessGetter = (level, pos) -> {
+          long key = pos.asLong();
+          int cached = this.positionCache.getPackedBrightness(key);
+          if (cached != BlockModelLighterPositionCache.MISSING_PACKED_BRIGHTNESS) {
+             return cached;
+          }
+
+          int value = LightCoordsUtil.BrightnessGetter.DEFAULT.packedBrightness(level, pos);
+          this.positionCache.putPackedBrightness(key, value);
+          return value;
+       };""",
+    "replace two linked light caches with one primitive position cache",
+)
+block_lighter = replace_once(
+    block_lighter,
+    """       public void disable() {
+          this.enabled = false;
+          this.colorCache.clear();
+          this.brightnessCache.clear();
+       }""",
+    """       public void disable() {
+          this.enabled = false;
+          this.positionCache.clear();
+       }""",
+    "clear unified position cache at the same section boundary",
+)
+block_lighter = replace_once(
+    block_lighter,
+    """       public float getShadeBrightness(final BlockState state, final BlockAndLightGetter level, final BlockPos pos) {
+          long key = pos.asLong();
+          if (this.enabled) {
+             float cached = this.brightnessCache.get(key);
+             if (!Float.isNaN(cached)) {
+                return cached;
+             }
+          }
+
+          float brightness = state.getShadeBrightness(level, pos);
+          if (this.enabled) {
+             if (this.brightnessCache.size() == 100) {
+                this.brightnessCache.removeFirstFloat();
+             }
+
+             this.brightnessCache.put(key, brightness);
+          }
+
+          return brightness;
+       }""",
+    """       public float getShadeBrightness(final BlockState state, final BlockAndLightGetter level, final BlockPos pos) {
+          long key = pos.asLong();
+          if (this.enabled) {
+             float cached = this.positionCache.getShadeBrightness(key);
+             if (!Float.isNaN(cached)) {
+                return cached;
+             }
+          }
+
+          float brightness = state.getShadeBrightness(level, pos);
+          if (this.enabled) {
+             this.positionCache.putShadeBrightness(key, brightness);
+          }
+
+          return brightness;
+       }""",
+    "route shade lookup through unified primitive cache",
+)
+write(block_lighter_rel, block_lighter)
+
 # V38-T: cache resolver identity -> tint row in the reusable worker region. This
 # avoids the four-way identity chain on consecutive calls for the same resolver.
 tint_resolver_cache_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintResolverRowCache.java"
