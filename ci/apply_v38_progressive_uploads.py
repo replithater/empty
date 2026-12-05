@@ -1570,6 +1570,7 @@ dispatcher = replace_once(
     "               this.releaseWorkerBlockEntityPositions();\n               int jobId = this.workerJobId;",
     "return worker candidate buffer on task cancellation",
 )
+write(dispatcher_rel, dispatcher)
 
 # V38-E: packed-light scratch arrays are filled sequentially, so the even cell can
 # overwrite each packed byte and the odd cell can set its high nibble without pre-clearing.
