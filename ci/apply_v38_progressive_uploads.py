@@ -783,6 +783,18 @@ write(uber_rel, uber)
 # the shared per-frame copy allowance before cutout/translucent lanes are visited.
 dispatcher_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java"
 dispatcher = read(dispatcher_rel)
+# Avoid allocating/serializing a full worker blob when model-table coverage is
+# unavailable and the exact same section will fall back to the inline compiler.
+dispatcher = replace_once(
+    dispatcher,
+    """               blockEntityPositions = snapshot.blockEntityPositions;
+               jobBytes = MeshJobCodec.encode(snapshot);
+               tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);""",
+    """               blockEntityPositions = snapshot.blockEntityPositions;
+               tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);
+               jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;""",
+    "check model-table coverage before allocating a worker job blob",
+)
 dispatcher, fair_turn_changes = re.subn(
     r"(GPU_UPLOADS_PER_ARENA_TURN\s*=\s*)\d+",
     r"\g<1>2",
@@ -1489,6 +1501,10 @@ assert "DEFAULT_MAX_PRIORITY_BURST" in dispatcher, "bounded urgent install burst
 assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset on dispose missing"
 assert "workerResultQueue" not in dispatcher, "legacy scanning result deque must be removed"
 assert "workerResultInstallPolicy.pollError()" in dispatcher, "over-budget error path must use O(1) error lane"
+coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
+job_encode = dispatcher.index("jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;")
+assert coverage_check < job_encode, "table coverage must be established before allocating the encoded job blob"
+assert "jobBytes = MeshJobCodec.encode(snapshot);" not in dispatcher, "unconditional snapshot serialization remains on inline fallback path"
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
 assert "Arrays.fill(this.blockLight" not in snapshot_builder, "redundant block-light scratch clear remains"
@@ -1536,3 +1552,4 @@ print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and
 print("V38 per-state tint metadata cache applied; resolver rows and offsets are precomputed on state changes.")
 print("V38-H consecutive block-state tint-source cache applied.")
 print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
+print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
