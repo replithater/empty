@@ -432,6 +432,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
+          mkdir -p qualification-logs gameplay-results
           HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
           ARTIFACTS="$HANDOFF/SOURCE/project/artifacts"
           BASELINE="$ARTIFACTS/eaglercraft-26.2-v37-baseline.html"
