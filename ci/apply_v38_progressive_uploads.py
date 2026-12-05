@@ -2215,19 +2215,7 @@ assert coverage_check < job_encode, "table coverage must be established before a
 assert "jobBytes = MeshJobCodec.encode(snapshot);" not in dispatcher, "unconditional snapshot serialization remains on inline fallback path"
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
-block_pos = (root / "game/src/main/java/net/minecraft/core/BlockPos.java").read_text()
-assert "public static final int PACKED_HORIZONTAL_LENGTH = 1 + Mth.log2(Mth.smallestEncompassingPowerOfTwo(30000000));" in block_pos, "BlockPos horizontal packed width changed"
-assert "public static final int PACKED_Y_LENGTH = 64 - 2 * PACKED_HORIZONTAL_LENGTH;" in block_pos, "BlockPos Y packed width changed"
-assert "private static final int Z_OFFSET = PACKED_Y_LENGTH;" in block_pos, "BlockPos Z offset must follow Y field"
-assert "private static final int X_OFFSET = PACKED_Y_LENGTH + PACKED_HORIZONTAL_LENGTH;" in block_pos, "BlockPos X offset must follow Z field"
-assert "return node | (z & PACKED_Z_MASK) << Z_OFFSET;" in block_pos, "BlockPos Z field packing implementation changed"
-assert "final long packedBlockPosZMask = (1L << BlockPos.PACKED_HORIZONTAL_LENGTH) - 1L;" in snapshot_builder, "snapshot builder must use exact BlockPos Z mask"
-assert "final long packedBlockPosZStep = 1L << BlockPos.PACKED_Y_LENGTH;" in snapshot_builder, "snapshot builder must step by the exact BlockPos Z offset"
-assert "long blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);" in snapshot_scan, "light key must be initialized once per X/Y row"
-assert "blockNode += packedBlockPosZStep;" in snapshot_scan, "normal Z steps must increment the packed key"
-assert "BlockPos.asLong(blockX, blockY, nextBlockZ)" in snapshot_scan, "wrapped Z field must rebase without carrying into X"
-assert "long blockNode = BlockPos.asLong(blockX, blockY, blockZ);" not in snapshot_scan, "per-cell BlockPos.asLong call remains"
-assert "blockLightReader.getLightValue(blockNode)" in snapshot_scan and "skyLightReader.getLightValue(blockNode)" in snapshot_scan, "both light layers must share the same incremental key"
+
 assert "mask[byteIndex] |= (byte) bit;" in snapshot_builder, "tint mask must use idempotent unconditional bit OR"
 assert "if ((mask[byteIndex] & bit) == 0)" not in snapshot_builder, "redundant tint mask bit test remains"
 x_loop = snapshot_builder.index("for (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x)")
@@ -2268,6 +2256,19 @@ assert "lastPaletteStateIsAir = state.isAir();" in snapshot_builder, "air state 
 snapshot_scan_start = snapshot_builder.index("int cell = 0;")
 snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.toIntArray();", snapshot_scan_start)
 snapshot_scan = snapshot_builder[snapshot_scan_start:snapshot_scan_end]
+block_pos = (root / "game/src/main/java/net/minecraft/core/BlockPos.java").read_text()
+assert "public static final int PACKED_HORIZONTAL_LENGTH = 1 + Mth.log2(Mth.smallestEncompassingPowerOfTwo(30000000));" in block_pos, "BlockPos horizontal packed width changed"
+assert "public static final int PACKED_Y_LENGTH = 64 - 2 * PACKED_HORIZONTAL_LENGTH;" in block_pos, "BlockPos Y packed width changed"
+assert "private static final int Z_OFFSET = PACKED_Y_LENGTH;" in block_pos, "BlockPos Z offset must follow Y field"
+assert "private static final int X_OFFSET = PACKED_Y_LENGTH + PACKED_HORIZONTAL_LENGTH;" in block_pos, "BlockPos X offset must follow Z field"
+assert "return node | (z & PACKED_Z_MASK) << Z_OFFSET;" in block_pos, "BlockPos Z field packing implementation changed"
+assert "final long packedBlockPosZMask = (1L << BlockPos.PACKED_HORIZONTAL_LENGTH) - 1L;" in snapshot_builder, "snapshot builder must use exact BlockPos Z mask"
+assert "final long packedBlockPosZStep = 1L << BlockPos.PACKED_Y_LENGTH;" in snapshot_builder, "snapshot builder must step by the exact BlockPos Z offset"
+assert "long blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);" in snapshot_scan, "light key must be initialized once per X/Y row"
+assert "blockNode += packedBlockPosZStep;" in snapshot_scan, "normal Z steps must increment the packed key"
+assert "BlockPos.asLong(blockX, blockY, nextBlockZ)" in snapshot_scan, "wrapped Z field must rebase without carrying into X"
+assert "long blockNode = BlockPos.asLong(blockX, blockY, blockZ);" not in snapshot_scan, "per-cell BlockPos.asLong call remains"
+assert "blockLightReader.getLightValue(blockNode)" in snapshot_scan and "skyLightReader.getLightValue(blockNode)" in snapshot_scan, "both light layers must share the same incremental key"
 assert "lastPaletteIndex = paletteMap.get(paletteId);" in snapshot_scan, "palette map lookup must occur on state identity changes"
 assert snapshot_scan.count("lastPaletteIndex = paletteMap.get(paletteId);") == 1, "palette index lookup must have one identity-run cache site"
 assert "indices[cell] = lastPaletteIndex;" in snapshot_scan, "snapshot cell must use the cached palette index"
@@ -2333,7 +2334,6 @@ print("V38-K translucent quad indices now use allocation-free primitive writers.
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
-print("V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact masked-wrap rebasing.")
 print("V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact masked-wrap rebasing.")
 print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
