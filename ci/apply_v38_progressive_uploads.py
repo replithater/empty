@@ -2197,6 +2197,37 @@ public final class ProgressiveUploadTest {
       check(cleanupStaging.liveHandles() == 2,
          "only the two non-cancelled staging handles remain live");
 
+      // A large cancellation burst is drained in fixed-size batches. Repeating a
+      // remove request for one key must not spend a second cleanup slot.
+      StagingBuffer cancellationCapStaging = new StagingBuffer();
+      UberGpuBuffer<String> cancellationCapArena =
+         new UberGpuBuffer<>("cancellation-cap", 1, 16 * 1024 * 1024, 1, cancellationCapStaging);
+      List<String> cancellationCapCallbacks = new ArrayList<>();
+      final int cancellationCount = 260;
+      for (int i = 0; i < cancellationCount; ++i) {
+         String key = "cancel-burst-" + i;
+         check(cancellationCapArena.addAllocation(key, cancellationCapCallbacks::add, bytes(256)),
+            "stage cancellation-cap entry " + i);
+      }
+      for (int i = 0; i < cancellationCount; ++i) {
+         cancellationCapArena.removeAllocation("cancel-burst-" + i);
+      }
+      cancellationCapArena.removeAllocation("cancel-burst-0");
+      check(cancellationCapArena.eaglerStagedAllocationCount() == cancellationCount,
+         "cancellation requests remain pending until their bounded maintenance turn");
+      for (int turn = 1; turn <= 3; ++turn) {
+         try (StagingBuffer.Uploader uploader = cancellationCapStaging.startUploading()) {
+            cancellationCapArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 4);
+         }
+         int expectedRemaining = Math.max(0, cancellationCount - turn * 128);
+         check(cancellationCapArena.eaglerStagedAllocationCount() == expectedRemaining,
+            "cancellation turn " + turn + " reclaims no more than 128 unique staged entries");
+         check(cancellationCapStaging.liveHandles() == expectedRemaining,
+            "cancellation turn " + turn + " closes only the staging handles it actually reclaimed");
+      }
+      check(cancellationCapCallbacks.isEmpty(),
+         "cancelled burst entries never invoke allocation callbacks");
+
       // A failed GPU copy must requeue its staged mesh instead of orphaning it.
       StagingBuffer failureStaging = new StagingBuffer();
       UberGpuBuffer<String> failureArena =
@@ -2536,6 +2567,7 @@ assert "this.requeueStagedAllocationAtFront(key);\n                  break;" in 
 assert "catch (RuntimeException | Error failure)" in uber, "failed uploads must requeue their live staged records"
 assert "simulated staging-copy failure" in (root / "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text(), "upload exception recovery regression is missing"
 assert "cancelled entry behind blocked uploads is reclaimed without GPU budget" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "budget-free cancellation regression is missing"
+assert "cancellation turn " in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "large cancellation batches must be tested against actual UberGpuBuffer"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
