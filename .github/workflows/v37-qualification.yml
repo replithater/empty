@@ -202,7 +202,7 @@ jobs:
           node --check ci/v37-fps-eight-chunk-ab.mjs
           node --check ci/v37-fps-sample-policy.mjs
           node --check ci/test_v37_fps_sample_policy.mjs
-          node ci/test_v37_fps-sample-policy.mjs
+          node ci/test_v37_fps_sample_policy.mjs
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
           python3 -m py_compile ci/summarize_v38_paired_benchmark.py ci/test_summarize_v38_paired_benchmark.py
           python3 ci/test_summarize_v38_paired_benchmark.py
