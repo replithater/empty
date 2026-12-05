@@ -1471,11 +1471,21 @@ section_snapshot = replace_once(
     "public int[] blockStatePalette;\\n\\t/** Number of valid IDs in the reusable palette backing array. */\\n\\tpublic int blockStatePaletteCount;",
     "add active block-state palette prefix length",
 )
+section_snapshot = replace_once(
+    section_snapshot,
+    "public long[] blockEntityPositions;",
+    "public long[] blockEntityPositions;\\n\\t/** Valid prefix length for the pooled candidate-position buffer. */\\n\\tpublic int blockEntityPositionCount;",
+    "add active block-entity position count",
+)
 write(section_snapshot_rel, section_snapshot)
 
 sparse_tint_row_buffer_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SparseTintRowBuffer.java"
 sparse_tint_row_buffer_source = (engine_source_dir / "SparseTintRowBuffer.java").read_text()
 write(sparse_tint_row_buffer_rel, sparse_tint_row_buffer_source)
+
+block_entity_buffer_pool_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/BlockEntityPositionBufferPool.java"
+block_entity_buffer_pool_source = (engine_source_dir / "BlockEntityPositionBufferPool.java").read_text()
+write(block_entity_buffer_pool_rel, block_entity_buffer_pool_source)
 
 snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java"
 snapshot_builder = read(snapshot_builder_rel)
@@ -1893,6 +1903,36 @@ snapshot_builder = replace_once(
     "s.blockStatePalette = paletteList.elements();\n\t\ts.blockStatePaletteCount = paletteList.size();",
     "reuse retained palette backing array instead of copying each snapshot",
 )
+write(snapshot_builder_rel, snapshot_builder)
+
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "s.blockEntityPositions = null;",
+    "s.blockEntityPositions = null;\n\t\t\ts.blockEntityPositionCount = 0;",
+    "reset block-entity buffer view before scratch reuse",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "snapshot.blockEntityPositions = null;",
+    "snapshot.blockEntityPositions = null;\n\t\tsnapshot.blockEntityPositionCount = 0;",
+    "drop block-entity buffer alias before scratch release",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\ts.blockEntityPositions = scratch.blockEntityPositions.isEmpty()
+\t\t\t\t? null : scratch.blockEntityPositions.toLongArray();""",
+    """\t\tint blockEntityPositionCount = scratch.blockEntityPositions.size();
+\t\ts.blockEntityPositionCount = blockEntityPositionCount;
+\t\tif (blockEntityPositionCount == 0) {
+\t\t\ts.blockEntityPositions = null;
+\t\t} else {
+\t\t\tlong[] positions = BlockEntityPositionBufferPool.acquire(blockEntityPositionCount);
+\t\t\tSystem.arraycopy(scratch.blockEntityPositions.elements(), 0, positions, 0, blockEntityPositionCount);
+\t\t\ts.blockEntityPositions = positions;
+\t\t}""",
+    "reuse bounded block-entity coordinate buffers instead of toLongArray allocations",
+)
+
 write(snapshot_builder_rel, snapshot_builder)
 
 # Compile/run the exact production counter and exercise duplicate/random marks over all four rows.
