@@ -1007,7 +1007,7 @@ if light_writer_changes != 1:
 write(snapshot_builder_rel, snapshot_builder)
 
 # Compile/run tint-source list identity and resolver/offset metadata cache regressions.
-subprocess.run(["python3", str(ROOT / "ci" / "test_v38_tint_source_cache.py")], check=True)
+subprocess.run(["python3", str(Path(__file__).resolve().parent / "test_v38_tint_source_cache.py")], check=True)
 
 # Compile/run the tint-source identity-cache regression.
 tint_cache_test_rel = "tools/v37-gpu-upload-budget-tests/TintSourceIdentityCacheTest.java"
