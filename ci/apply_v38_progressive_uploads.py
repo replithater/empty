@@ -885,6 +885,24 @@ mesh_job_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/Mesh
 mesh_job_codec = read(mesh_job_codec_rel)
 mesh_job_codec = replace_once(
     mesh_job_codec,
+    """\t\tif (sparseTints) {
+\t\t\tif (s.sparseTintValues.length != SectionSnapshot.TINT_RESOLVER_COUNT) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValues must be " + SectionSnapshot.TINT_RESOLVER_COUNT + " rows");
+\t\t\t}
+\t\t}""",
+    """\t\tif (sparseTints) {
+\t\t\tif (s.sparseTintValues.length != SectionSnapshot.TINT_RESOLVER_COUNT) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValues must be " + SectionSnapshot.TINT_RESOLVER_COUNT + " rows");
+\t\t\t}
+\t\t\tif (s.sparseTintValueCounts != null
+\t\t\t\t\t&& s.sparseTintValueCounts.length != SectionSnapshot.TINT_RESOLVER_COUNT) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValueCounts must be " + SectionSnapshot.TINT_RESOLVER_COUNT + " rows");
+\t\t\t}
+\t\t}""",
+    "validate sparse tint active count metadata shape",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
     "\t\tint[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];",
     "\t\tint tintCount0 = 0;\n\t\tint tintCount1 = 0;\n\t\tint tintCount2 = 0;\n\t\tint tintCount3 = 0;",
     "replace per-job tint count array with four scalar counters",
@@ -926,6 +944,22 @@ mesh_job_codec = replace_once(
     """\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must be " + tintCounts[r] + " values");""",
     """\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must be " + tintCount + " values");""",
     "update sparse tint validation message to scalar count",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    """\t\t\tif (sparseTints && (s.sparseTintValues[r] == null || s.sparseTintValues[r].length != tintCount)) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must be " + tintCount + " values");
+\t\t\t}""",
+    """\t\t\tif (sparseTints) {
+\t\t\t\tint activeCount = s.sparseTintValues[r] == null ? -1
+\t\t\t\t\t\t: (s.sparseTintValueCounts == null ? s.sparseTintValues[r].length : s.sparseTintValueCounts[r]);
+\t\t\t\tif (s.sparseTintValues[r] == null || activeCount != tintCount
+\t\t\t\t\t\t|| s.sparseTintValues[r].length < activeCount) {
+\t\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] active count " + activeCount
+\t\t\t\t\t\t\t+ " must match mask count " + tintCount + " and fit the backing row");
+\t\t\t\t}
+\t\t\t}""",
+    "validate sparse tint active prefix against mask population and backing capacity",
 )
 mesh_job_codec = replace_once(
     mesh_job_codec,
