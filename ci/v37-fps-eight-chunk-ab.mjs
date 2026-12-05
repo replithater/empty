@@ -24,6 +24,7 @@ const VIEWPORT_HEIGHT = Number(process.env.V37_BENCH_VIEWPORT_HEIGHT || 900);
 const DEVICE_SCALE_FACTOR = Number(process.env.V37_BENCH_DPR || 1);
 const OUT = process.env.V37_BENCH_OUT || 'gameplay-results/fps-eight-chunk-ab.json';
 const CSV_OUT = process.env.V37_BENCH_CSV_OUT || OUT.replace(/\.json$/i, '.csv');
+const PAIRED_CSV_OUT = process.env.V37_BENCH_PAIRS_CSV_OUT || OUT.replace(/\.json$/i, '.paired.csv');
 function baseUrlForHtml(htmlPath) {
   return process.env.V37_URL || ('http://127.0.0.1:4173/' + path.basename(htmlPath));
 }
@@ -200,6 +201,89 @@ function toCsv(rows) {
     ...rows.filter(row => !row.failed).map(row =>
       columns.map(([, key]) => csvValue(get(row, key))).join(','))
   ].join('\n') + '\n';
+}
+
+function pairedImprovementPct(baseline, optimized, higherIsBetter) {
+  const before = Number(baseline);
+  const after = Number(optimized);
+  if (!Number.isFinite(before) || !Number.isFinite(after) || before === 0) return null;
+  return (higherIsBetter ? after - before : before - after) / Math.abs(before) * 100;
+}
+
+function buildPairedComparisons(runs, modes, repeats) {
+  const pairs = [];
+  for (let repeat = 1; repeat <= repeats; repeat++) {
+    for (const mode of modes) {
+      const baseline = runs.find(run => !run.failed && run.variant === 'v37-baseline'
+        && run.mode === mode && run.repeat === repeat);
+      const optimized = runs.find(run => !run.failed && run.variant === 'v38-optimized'
+        && run.mode === mode && run.repeat === repeat);
+      if (!baseline || !optimized) {
+        pairs.push({ mode, repeat, complete: false });
+        continue;
+      }
+      const phaseSummary = phase => {
+        const before = baseline[phase] || {};
+        const after = optimized[phase] || {};
+        return {
+          medianFpsImprovementPct: pairedImprovementPct(before.medianFps, after.medianFps, true),
+          onePercentLowImprovementPct: pairedImprovementPct(before.onePercentLowFps, after.onePercentLowFps, true),
+          p95FrameTimeReductionPct: pairedImprovementPct(before.p95FrameMs, after.p95FrameMs, false),
+          p99FrameTimeReductionPct: pairedImprovementPct(before.p99FrameMs, after.p99FrameMs, false),
+          framesOver33msFewer: Number.isFinite(before.framesOver33ms) && Number.isFinite(after.framesOver33ms)
+            ? before.framesOver33ms - after.framesOver33ms : null,
+          framesOver50msFewer: Number.isFinite(before.framesOver50ms) && Number.isFinite(after.framesOver50ms)
+            ? before.framesOver50ms - after.framesOver50ms : null
+        };
+      };
+      pairs.push({
+        mode,
+        repeat,
+        complete: true,
+        terrainReadyMsReductionPct: pairedImprovementPct(
+          baseline.timeToWorldTerrainReadyMs, optimized.timeToWorldTerrainReadyMs, false),
+        stationary: phaseSummary('stationary'),
+        movement: phaseSummary('movement'),
+        uploadCpuP95ReductionPct: pairedImprovementPct(
+          baseline.workerTelemetry?.p95GpuUploadCpuMs, optimized.workerTelemetry?.p95GpuUploadCpuMs, false),
+        pendingUploadPeakReductionPct: pairedImprovementPct(
+          baseline.workerTelemetry?.peakPendingGpuUploadBytes,
+          optimized.workerTelemetry?.peakPendingGpuUploadBytes, false),
+        usedHeapPeakReductionPct: pairedImprovementPct(
+          baseline.workerTelemetry?.peakUsedHeapBytes, optimized.workerTelemetry?.peakUsedHeapBytes, false),
+        baselinePageErrors: baseline.pageErrors,
+        optimizedPageErrors: optimized.pageErrors,
+        baselineWorkerModeConfirmed: baseline.modeCheck?.confirmed ?? null,
+        optimizedWorkerModeConfirmed: optimized.modeCheck?.confirmed ?? null
+      });
+    }
+  }
+  return pairs;
+}
+
+function toPairedCsv(pairs) {
+  const fields = [
+    'mode','repeat','complete','terrainReadyMsReductionPct',
+    'stationary.medianFpsImprovementPct','stationary.onePercentLowImprovementPct',
+    'stationary.p95FrameTimeReductionPct','stationary.p99FrameTimeReductionPct',
+    'stationary.framesOver33msFewer','stationary.framesOver50msFewer',
+    'movement.medianFpsImprovementPct','movement.onePercentLowImprovementPct',
+    'movement.p95FrameTimeReductionPct','movement.p99FrameTimeReductionPct',
+    'movement.framesOver33msFewer','movement.framesOver50msFewer',
+    'uploadCpuP95ReductionPct','pendingUploadPeakReductionPct','usedHeapPeakReductionPct',
+    'baselinePageErrors','optimizedPageErrors',
+    'baselineWorkerModeConfirmed','optimizedWorkerModeConfirmed'
+  ];
+  const csvValue = item => {
+    const raw = item === null || item === undefined ? '' : String(item);
+    return /[",\\n]/.test(raw) ? '"' + raw.replace(/"/g, '""') + '"' : raw;
+  };
+  const get = (pair, field) => field.split('.').reduce((current, key) =>
+    current == null ? undefined : current[key], pair);
+  return [
+    fields.join(','),
+    ...pairs.map(pair => fields.map(field => csvValue(get(pair, field))).join(','))
+  ].join('\\n') + '\\n';
 }
 
 async function getFrameSamples(page) {
@@ -398,6 +482,7 @@ async function main() {
     : [{ name: 'single', html: singleHtml }];
   const runs = [];
   const save = () => {
+    const pairedComparisons = pairedVariants ? buildPairedComparisons(runs, modes, REPEATS) : [];
     fs.writeFileSync(OUT, JSON.stringify({
     title: pairedVariants ? 'V37 versus V38 eight-chunk mesh-worker A/B' : 'V37 eight-chunk mesh-worker A/B',
     generatedAt: new Date().toISOString(),
@@ -414,9 +499,12 @@ async function main() {
     comparisonMethod: pairedVariants
       ? 'Both builds use the same browser process, fixed seed, viewport, warm-up and capture windows. Baseline/optimized order alternates within each repeat and worker mode.'
       : 'Single-build worker-mode comparison.',
-    runs
+    runs,
+    pairedComparisons,
+    pairedComparisonInterpretation: 'Positive percentage values indicate improvement in V38: FPS and 1% lows rise; frame times, upload CPU, pending bytes and heap fall.'
     }, null, 2));
     fs.writeFileSync(CSV_OUT, toCsv(runs));
+    if (pairedVariants) fs.writeFileSync(PAIRED_CSV_OUT, toPairedCsv(pairedComparisons));
   };
 
   // Write after every variant/mode so a later launch or terrain timeout cannot erase completed measurements.
