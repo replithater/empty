@@ -918,6 +918,46 @@ if "workerResultQueue" in dispatcher:
     raise SystemExit("legacy workerResultQueue reference remains after constant-time lane migration")
 write(dispatcher_rel, dispatcher)
 
+# V38-E: packed-light scratch arrays are filled sequentially, so the even cell can
+# overwrite each packed byte and the odd cell can set its high nibble without pre-clearing.
+packed_light_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/PackedLightNibbles.java"
+packed_light_source = (engine_source_dir / "PackedLightNibbles.java").read_text()
+write(packed_light_rel, packed_light_source)
+
+snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java"
+snapshot_builder = read(snapshot_builder_rel)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\t\tArrays.fill(this.blockLight, (byte) 0);
+\t\t\tArrays.fill(this.skyLight, (byte) 0);
+""",
+    "",
+    "remove redundant packed-light array clears",
+)
+snapshot_builder, light_writer_changes = re.subn(
+    r"if \(\(cell & 1\) == 0\) \{\s*blockLight\[nb\] \|= \(byte\) bl;\s*skyLight\[nb\] \|= \(byte\) sl;\s*\} else \{\s*blockLight\[nb\] \|= \(byte\) \(bl << 4\);\s*skyLight\[nb\] \|= \(byte\) \(sl << 4\);\s*\}",
+    "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl);",
+    snapshot_builder,
+    count=1,
+)
+if light_writer_changes != 1:
+    raise SystemExit(f"expected one packed-light writer to replace, found {light_writer_changes}")
+write(snapshot_builder_rel, snapshot_builder)
+
+# Compile/run the exact packer deployed into the source handoff.
+packed_light_test_rel = "tools/v37-gpu-upload-budget-tests/PackedLightNibblesTest.java"
+packed_light_test = (engine_source_dir / "PackedLightNibblesTest.java").read_text()
+write(packed_light_test_rel, packed_light_test)
+with tempfile.TemporaryDirectory(prefix="packed-light-nibbles-") as temp_dir:
+    packed_light_source_path = ROOT / packed_light_rel
+    packed_light_test_path = ROOT / packed_light_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(packed_light_source_path), str(packed_light_test_path)],
+        check=True,
+    )
+    subprocess.run(["java", "-cp", temp_dir, "PackedLightNibblesTest"], check=True)
+
 # Compile/run an isolated deterministic test against the exact policy class written above.
 policy_test_rel = "tools/v37-gpu-upload-budget-tests/WorkerResultInstallPolicyTest.java"
 policy_test = (engine_source_dir / "WorkerResultInstallPolicyTest.java").read_text()
