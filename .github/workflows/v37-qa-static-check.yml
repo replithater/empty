@@ -79,6 +79,8 @@ jobs:
           grep -Fq "MeshResultInstallPolicyTest PASS" ci/engine/WorkerResultInstallPolicyTest.java
           grep -Fq "PackedLightNibblesTest PASS" ci/engine/PackedLightNibblesTest.java
           grep -Fq "TintSourceIdentityCacheTest PASS" ci/engine/TintSourceIdentityCacheTest.java
+          grep -Fq "this.tintValues = snap.tints;" ci/apply_v38_progressive_uploads.py
+          grep -Fq "this.tintValues = null;" ci/apply_v38_progressive_uploads.py
           grep -Fq "this.blockStateIndices = null;" ci/apply_v38_progressive_uploads.py
           grep -Fq "this.blockLightNibbles = null;" ci/apply_v38_progressive_uploads.py
           grep -Fq "this.skyLightNibbles = null;" ci/apply_v38_progressive_uploads.py
