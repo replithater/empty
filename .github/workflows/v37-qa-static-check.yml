@@ -71,6 +71,12 @@ jobs:
           python3 -m py_compile ci/test_v38_packed_block_pos_z_cursor.py
           python3 ci/test_v38_packed_block_pos_z_cursor.py
 
+      - name: Compile and run V38 packed X/Y row-base key regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_packed_block_pos_xy_row_base_cursor.py
+          python3 ci/test_v38_packed_block_pos_xy_row_base_cursor.py
+
       - name: Compile and run V38 incremental tint-cell coordinate regression
         run: |
           set -euo pipefail
@@ -149,6 +155,9 @@ jobs:
           grep -Fq "PackedBlockPosZCursorTest PASS" ci/engine/PackedBlockPosZCursorTest.java
           grep -Fq "PACKED_HORIZONTAL_LENGTH = 26" ci/engine/PackedBlockPosZCursorTest.java
           grep -Fq "Z_STEP = 1L << PACKED_Y_LENGTH" ci/engine/PackedBlockPosZCursorTest.java
+          grep -Fq "PackedBlockPosXYRowBaseCursorTest PASS" ci/engine/PackedBlockPosXYRowBaseCursorTest.java
+          grep -Fq "Y_MASK = (1L << PACKED_Y_LENGTH) - 1L" ci/engine/PackedBlockPosXYRowBaseCursorTest.java
+          grep -Fq "rowBase += Y_STEP" ci/engine/PackedBlockPosXYRowBaseCursorTest.java
           grep -Fq "scratch.blockEntityPositions.add(blockNode)" ci/apply_v38_progressive_uploads.py
           grep -Fq "lastCenterMetadataResolved" ci/apply_v38_progressive_uploads.py
           grep -Fq "lastCenterStateHasBlockEntity = state.hasBlockEntity()" ci/apply_v38_progressive_uploads.py

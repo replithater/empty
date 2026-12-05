@@ -1567,6 +1567,8 @@ snapshot_builder = replace_once(
     "\t\tint cell = 0;\n\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {",
     "\t\tfinal long packedBlockPosZMask = (1L << BlockPos.PACKED_HORIZONTAL_LENGTH) - 1L;\n"
     "\t\tfinal long packedBlockPosZStep = 1L << BlockPos.PACKED_Y_LENGTH;\n"
+    "\t\tfinal long packedBlockPosYMask = (1L << BlockPos.PACKED_Y_LENGTH) - 1L;\n"
+    "\t\tfinal long packedBlockPosYStep = 1L;\n"
     "\t\tint cell = 0;\n\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {",
     "prepare packed Z field mask and increment once per snapshot",
 )
@@ -1577,6 +1579,32 @@ snapshot_builder = replace_once(
     "\t\t\t\tlong blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);\n"
     "\t\t\t\tfor (int z = 0; z < SectionSnapshot.VOLUME_DIM; ++z, ++cell) {",
     "build one packed light key for each X/Y row",
+)
+
+# V38-AG: X is constant across an 18-cell slice. Build its initial row base
+# once, then advance the low Y field by one between Z rows. Rebase at the
+# 12-bit Y wrap so carry cannot corrupt the adjacent Z field.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {\n"
+    "\t\t\tint blockX = volOriginX + x;\n"
+    "\t\t\tfor (int y = 0; y < SectionSnapshot.VOLUME_DIM; ++y) {\n"
+    "\t\t\t\tint blockY = volOriginY + y;\n"
+    "\t\t\t\tlong blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);",
+    "\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {\n"
+    "\t\t\tint blockX = volOriginX + x;\n"
+    "\t\t\tlong blockPosRowBase = BlockPos.asLong(blockX, volOriginY, volOriginZ);\n"
+    "\t\t\tfor (int y = 0; y < SectionSnapshot.VOLUME_DIM; ++y) {\n"
+    "\t\t\t\tint blockY = volOriginY + y;\n"
+    "\t\t\t\tif (y > 0) {\n"
+    "\t\t\t\t\tif ((((long)blockY) & packedBlockPosYMask) == 0L) {\n"
+    "\t\t\t\t\t\tblockPosRowBase = BlockPos.asLong(blockX, blockY, volOriginZ);\n"
+    "\t\t\t\t\t} else {\n"
+    "\t\t\t\t\t\tblockPosRowBase += packedBlockPosYStep;\n"
+    "\t\t\t\t\t}\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\tlong blockNode = blockPosRowBase;",
+    "advance packed Y row base and rebase at 12-bit wrap",
 )
 snapshot_builder = replace_once(
     snapshot_builder,
@@ -1646,6 +1674,21 @@ with tempfile.TemporaryDirectory(prefix="packed-block-pos-z-cursor-") as temp_di
         check=True,
     )
     subprocess.run(["java", "-cp", temp_dir, "PackedBlockPosZCursorTest"], check=True)
+
+# Compile/run exact packed X/Y row-base plus Z-cursor equivalence and wrap regression.
+packed_block_pos_xy_test_rel = "tools/v37-gpu-upload-budget-tests/PackedBlockPosXYRowBaseCursorTest.java"
+packed_block_pos_xy_test = (engine_source_dir / "PackedBlockPosXYRowBaseCursorTest.java").read_text()
+write(packed_block_pos_xy_test_rel, packed_block_pos_xy_test)
+with tempfile.TemporaryDirectory(prefix="packed-block-pos-xy-row-base-") as temp_dir:
+    packed_block_pos_xy_test_path = ROOT / packed_block_pos_xy_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(packed_block_pos_xy_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "PackedBlockPosXYRowBaseCursorTest"],
+        check=True,
+    )
 
 # V38-AA changes the snapshot center predicate from a direct isAir() call to
 # the cached identity-run flag. Keep the older V34 source guard compatible
@@ -1732,8 +1775,11 @@ while packed_call_end < len(packed_lines) - 1 and ")" not in packed_lines[packed
     packed_call_end += 1
 packed_condition = (
     '("BlockPos.asLong(blockX, blockY, blockZ)" in builder or '
-    '("long blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);" in builder '
+    '("long blockPosRowBase = BlockPos.asLong(blockX, volOriginY, volOriginZ);" in builder '
+    'and "blockPosRowBase += packedBlockPosYStep;" in builder '
+    'and "long blockNode = blockPosRowBase;" in builder '
     'and "blockNode += packedBlockPosZStep;" in builder '
+    'and "BlockPos.asLong(blockX, blockY, volOriginZ)" in builder '
     'and "BlockPos.asLong(blockX, blockY, nextBlockZ)" in builder '
     'and "blockLightReader.getLightValue(blockNode)" in builder '
     'and "skyLightReader.getLightValue(blockNode)" in builder)) '
@@ -2311,7 +2357,14 @@ assert "private static final int X_OFFSET = PACKED_Y_LENGTH + PACKED_HORIZONTAL_
 assert "return node | (z & PACKED_Z_MASK) << Z_OFFSET;" in block_pos, "BlockPos Z field packing implementation changed"
 assert "final long packedBlockPosZMask = (1L << BlockPos.PACKED_HORIZONTAL_LENGTH) - 1L;" in snapshot_builder, "snapshot builder must use exact BlockPos Z mask"
 assert "final long packedBlockPosZStep = 1L << BlockPos.PACKED_Y_LENGTH;" in snapshot_builder, "snapshot builder must step by the exact BlockPos Z offset"
-assert "long blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);" in snapshot_scan, "light key must be initialized once per X/Y row"
+assert "final long packedBlockPosYMask = (1L << BlockPos.PACKED_Y_LENGTH) - 1L;" in snapshot_builder, "snapshot builder must use exact BlockPos Y mask"
+assert "final long packedBlockPosYStep = 1L;" in snapshot_builder, "snapshot builder must increment the least-significant Y field bit"
+assert "long blockPosRowBase = BlockPos.asLong(blockX, volOriginY, volOriginZ);" in snapshot_scan, "light key must be initialized once per X slice"
+assert "if (y > 0)" in snapshot_scan, "subsequent Y rows must advance the shared row base"
+assert "if ((((long)blockY) & packedBlockPosYMask) == 0L)" in snapshot_scan, "Y wrap must rebase before carry can corrupt Z"
+assert "blockPosRowBase += packedBlockPosYStep;" in snapshot_scan, "normal Y rows must increment the packed Y field"
+assert "long blockNode = blockPosRowBase;" in snapshot_scan, "each Z row must start from the incremental X/Y base"
+assert "long blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);" not in snapshot_scan, "per-X/Y-row BlockPos packing remains"
 assert "blockNode += packedBlockPosZStep;" in snapshot_scan, "normal Z steps must increment the packed key"
 assert "BlockPos.asLong(blockX, blockY, nextBlockZ)" in snapshot_scan, "wrapped Z field must rebase without carrying into X"
 assert "long blockNode = BlockPos.asLong(blockX, blockY, blockZ);" not in snapshot_scan, "per-cell BlockPos.asLong call remains"
@@ -2385,6 +2438,7 @@ print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and remo
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
 print("V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact masked-wrap rebasing.")
 print("V38-AF SectionSnapshotBuilder reuses the current packed cell key for block-entity candidate positions.")
+print("V38-AG SectionSnapshotBuilder advances the packed Y field between Z rows and rebases at 12-bit wrap.")
 print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
