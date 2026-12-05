@@ -2896,7 +2896,10 @@ assert "TintMaskValueRow lastValues;" in tint_resolver_cache and "this.lastValue
 assert "prefixCounts[byteIndex]" in tint_mask_value_row and "Integer.bitCount(maskByte & (bit - 1))" in tint_mask_value_row, "sparse tint random access must use byte-rank metadata"
 assert "valueCount > (tintCellCount >>> 1)" in tint_mask_value_row, "high-density tint rows must keep direct indexing"
 assert "int[] row = new int[SectionSnapshot.TINT_CELLS];" not in mesh_job_codec, "worker decoder still expands every tint row to 5,832 ints"
-assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS)" in worker_region, "worker tint lookup must use cached resolver rows"
+assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS, this.tintValueRows)" in worker_region, "resolver cache must bind the worker tint row view"
+assert "private TintMaskValueRow[] tintValueRows;" in worker_region and "this.tintValueRows = snap.tintValueRows;" in worker_region, "worker region must bind decoded row views on load"
+assert "this.tintValueRows = null;" in worker_region, "worker region clear must drop tint row-view references"
+assert "this.tintResolverRowCache.lastValues.get(cell)" in worker_region, "worker tint lookup must delegate to the active compact/dense row view"
 assert "this.tintResolverRowCache.reset();" in worker_region, "worker resolver cache must reset on load and clear"
 assert "private static int resolverRow(" not in worker_region, "old four-way resolver identity chain remains"
 assert "BiomeColors.GRASS_COLOR_RESOLVER" in worker_region and "BiomeColors.WATER_COLOR_RESOLVER" in worker_region, "cached resolver order must include all four tint resolvers"
@@ -3293,7 +3296,6 @@ print("V38-T worker region caches tint resolver identity rows and resets the cac
 print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
 print("V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool.")
 print("V38-AR SectionSnapshotBuilder reuses its palette backing array and sends only the active ID prefix.")
-print("V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion.")
 print("V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion.")
 print("V38-AT MeshJobCodec decodes sparse tint rows into compact values with byte-rank lookup and keeps dense rows directly indexed.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
