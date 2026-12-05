@@ -65,6 +65,19 @@ public final class TintMaskValueWriterTest {
          "dense row byte order mismatch on pattern " + pass);
    }
 
+
+   private static void expectSparseCountMismatch(byte[] mask, int tintCellCount,
+         int suppliedCount, String label) {
+      ByteBuffer out = ByteBuffer.allocate(suppliedCount * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+      boolean rejected = false;
+      try {
+         TintMaskValueWriter.writePresentValues(out, mask, new int[suppliedCount], true, tintCellCount);
+      } catch (IllegalArgumentException expected) {
+         rejected = expected.getMessage().contains("does not match mask population");
+      }
+      check(rejected, label + " sparse row/mask count mismatch must be rejected");
+   }
+
    public static void main(String[] args) {
       byte[] empty = new byte[MASK_BYTES];
       compare(empty, CELLS, 0);
@@ -82,6 +95,9 @@ public final class TintMaskValueWriterTest {
       for (int cell = 0; cell < CELLS; cell += 37) set(sparse, cell);
       for (int cell = 13; cell < CELLS; cell += 113) set(sparse, cell);
       compare(sparse, CELLS, 2);
+      int sparseCount = validCount(sparse, CELLS);
+      expectSparseCountMismatch(sparse, CELLS, sparseCount - 1, "too-few-values");
+      expectSparseCountMismatch(sparse, CELLS, sparseCount + 1, "too-many-values");
 
       byte[] mixed = new byte[MASK_BYTES];
       int state = 0x1234567;
@@ -104,6 +120,6 @@ public final class TintMaskValueWriterTest {
       compare(partial, PARTIAL_CELLS, 5);
 
       System.out.println("TintMaskValueWriterTest PASS cells=" + CELLS
-         + " patterns=6 sparseAndDense=true partialTail=true");
+         + " patterns=6 sparseAndDense=true partialTail=true fusedCountValidation=true");
    }
 }
