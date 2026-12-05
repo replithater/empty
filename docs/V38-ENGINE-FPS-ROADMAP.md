@@ -221,3 +221,13 @@ The compact tint-row experiment has no accepted runtime result. Its added rank l
 - **PR #53:** roadmap documentation remains an open draft on main.
 
 No clean full gameplay-plus-12-pair performance report has been accepted. Hosted headless/software-renderer measurements remain relative-only and cannot support physical-GPU FPS claims.
+
+
+## 11. Live execution update — 2026-12-05 16:40 UTC
+
+- **PR #54 / V38-AT:** full V38 run #158 passed the engine overlay, V31–V37 source replay, and GPU upload integration; fast QA #190 passed. The paired qualification is still pending/not complete, so the compact representation remains experimental.
+- **PR #55 / V38-AU:** full V38 run #159 passed; fast QA #191 passed. Paired qualification #90 is running and has reached official audio-object verification. The allocator uses seven geometric buckets (4, 8, 16, 32, 64, 128, 256), chooses the smallest fitting bucket, and keeps the existing 64-array/256-entry caps. No FPS delta is known.
+- **PR #52 / V38-AS:** full V38 #148 and fast QA #180 passed, but qualification #79 is still at the paired standalone build. This is not yet a clean gameplay/FPS pass.
+- **PR #51:** qualification #56 still has a gameplay-test failure and a running A/B step. Its paired results cannot satisfy release acceptance while gameplay is failing.
+- **PR #53:** roadmap branch compares cleanly with main (four commits ahead, no base drift) and the documentation PR is mergeable.
+
