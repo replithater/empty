@@ -79,15 +79,23 @@ public final class BlockModelLighterPositionCacheTest {
                 "updating an old entry must not protect it from FIFO eviction");
         compare(actual, packed, shade, 100L, "newest-packed-entry");
 
-        // Shade eviction must not discard the packed value for the same key.
-        actual.putPackedBrightness(10_000L, 77);
-        putReference(packed, 10_000L, 77);
-        compare(actual, packed, shade, 10_000L, "shared-position-packed");
-        check(Float.isNaN(actual.getShadeBrightness(10_000L)),
+        // A packed-only entry must not inherit shade from an unrelated key.
+        actual.putPackedBrightness(30_000L, 77);
+        putReference(packed, 30_000L, 77);
+        compare(actual, packed, shade, 30_000L, "packed-only-position");
+        check(Float.isNaN(actual.getShadeBrightness(30_000L)),
                 "packed-only entry must not pretend to have a shade value");
-        actual.putShadeBrightness(20_000L, 0.75F);
-        putReference(shade, 20_000L, 0.75F);
-        compare(actual, packed, shade, 10_000L, "packed-entry-survives-shade-window");
+
+        // Once the same key also has shade, evict its shade value independently.
+        actual.putShadeBrightness(30_000L, 0.5F);
+        putReference(shade, 30_000L, 0.5F);
+        for (int i = 0; i < LIMIT; ++i) {
+            actual.putShadeBrightness(40_000L + i, i / 200.0F);
+            putReference(shade, 40_000L + i, i / 200.0F);
+        }
+        compare(actual, packed, shade, 30_000L, "packed-entry-survives-shade-window");
+        check(actual.getPackedBrightness(30_000L) == 77,
+                "shade FIFO eviction must not remove packed brightness at the same key");
 
         // Force three distinct keys into the same initial bucket and exercise tombstones.
         actual.clear();
