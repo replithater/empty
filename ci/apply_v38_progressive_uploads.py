@@ -1611,7 +1611,7 @@ message_line = be_message_lines[0]
 call_start = -1
 call_name = None
 for i in range(message_line, max(-1, message_line - 5), -1):
-    match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\\s*\\(", be_lines[i])
+    match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", be_lines[i])
     if match:
         call_start = i
         call_name = match.group(1)
@@ -1632,7 +1632,7 @@ be_lines[call_start:call_end + 1] = [
     f'{ " " * (len(be_lines[call_start]) - len(be_lines[call_start].lstrip())) }'
     f'{call_name}({be_condition}, "{be_message}")'
 ]
-v34_guard = "\\n".join(be_lines) + "\\n"
+v34_guard = "\n".join(be_lines) + "\n"
 write(v34_guard_rel, v34_guard)
 
 # Compile/run block-state identity-run palette ID cache test.
