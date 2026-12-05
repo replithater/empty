@@ -453,8 +453,9 @@ cancel_add_pattern = re.compile(
 )
 uber, cancellation_marker_changes = cancel_add_pattern.subn(
     lambda match: (
-        match.group("indent") + "this.skippedStagedAllocations.add(" + match.group("key") + ");\n"
-        + match.group("indent") + "this.stagedAllocationCancellationOrder.addLast(" + match.group("key") + ");"
+        match.group("indent") + "if (this.skippedStagedAllocations.add(" + match.group("key") + ")) {\n"
+        + match.group("indent") + "   this.stagedAllocationCancellationOrder.addLast(" + match.group("key") + ");\n"
+        + match.group("indent") + "}"
     ),
     uber,
 )
@@ -2326,6 +2327,7 @@ assert "eaglerOldestPendingUploadBytes()" in uber, "oldest remaining-byte teleme
 assert "StagedUploadQueueWalkPolicy.maxEntriesToVisit(" in uber, "staged upload queue visits must have a hard per-turn cap"
 assert "StagedUploadQueueWalkPolicy.shouldStopForBudget(" in uber, "budget exhaustion must stop queue inspection immediately"
 assert "this.stagedAllocationCancellationOrder.addLast(" in uber, "staged cancellation must enter the dedicated maintenance lane"
+assert "if (this.skippedStagedAllocations.add(" in uber, "duplicate cancellation requests must not duplicate maintenance-queue entries"
 assert "this.stagedAllocationCancellationOrder.removeFirst()" in uber, "cancellation lane must be drained from its head"
 assert "StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN" in uber, "cancellation cleanup must be capped per turn"
 assert "this.stagedAllocationCancellationOrder.clear()" in uber, "cancellation lane must be released on dispose and complete drain"
@@ -2527,6 +2529,7 @@ assert "entriesVisitedThisTurn" in uber, "staged-upload work must be bounded per
 assert "StagedUploadQueueWalkPolicy.maxEntriesToVisit(" in uber, "queue scanning must have a hard entry cap"
 assert "StagedUploadQueueWalkPolicy.shouldStopForBudget(" in uber, "budget exhaustion must yield immediately"
 assert "stagedAllocationCancellationOrder" in uber, "cancellations must use a dedicated maintenance lane"
+assert "if (this.skippedStagedAllocations.add(" in uber, "cancellation maintenance entries must be deduplicated by the skip set"
 assert "StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN" in uber, "cancellation cleanup must be bounded"
 assert "stagedAllocationDeferredOrder" not in uber, "unbounded deferred-key restoration must be removed"
 assert "this.requeueStagedAllocationAtFront(key);\n                  break;" in uber, "budget stop must preserve the blocked key at the queue head and yield"
