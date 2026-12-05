@@ -2562,6 +2562,8 @@ dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/Sec
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
 worker_fluid_policy = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerFluidLookupPolicy.java").read_text()
+section_compiler = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionCompiler.java").read_text()
+center_palette_cursor = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/CenterPaletteCellCursor.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 byte_buffer_builder = (root / "game/src/main/java/com/mojang/blaze3d/vertex/ByteBufferBuilder.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
@@ -2632,6 +2634,14 @@ assert "this.centerMaxExclusiveX = this.centerMinX + SectionSnapshot.VOLUME_DIM 
 assert "this.centerMaxExclusiveX = this.centerMinX;" in worker_region, "clear must invalidate the cached X center bound"
 assert "this.centerMaxExclusiveY = this.centerMinY;" in worker_region, "clear must invalidate the cached Y center bound"
 assert "this.centerMaxExclusiveZ = this.centerMinZ;" in worker_region, "clear must invalidate the cached Z center bound"
+assert "getCenterPaletteIndexAtCell(final int cell)" in worker_region, "worker region must expose the direct palette-cell lookup"
+assert "getCenterPaletteIndexAtCell(workerPaletteCell)" in section_compiler, "section compiler must use the incremental cell cursor"
+assert "getCenterPaletteIndex(blockX, blockY, blockZ)" not in section_compiler, "world-coordinate palette index calculation remains in the worker compile loop"
+assert "workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE" in section_compiler, "worker palette cursor must advance one Z cell per outer loop"
+assert "workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE" in section_compiler, "worker palette cursor must advance one Y row per middle loop"
+assert "workerPaletteCell += CenterPaletteCellCursor.X_STRIDE" in section_compiler, "worker palette cursor must advance one X column per inner loop"
+assert "FIRST_CENTER_CELL_INDEX" in center_palette_cursor and "X_STRIDE" in center_palette_cursor and "Y_STRIDE" in center_palette_cursor, "center palette cursor constants are incomplete"
+assert "getCenterPaletteIndexAtCell" in center_palette_cursor or "CenterPaletteCellCursorTest" in center_palette_cursor, "center palette cursor source is missing"
 assert "isPrecheckedFluidlessCenterPosition" in worker_fluid_policy, "world-coordinate fluid predicate helper was not overlaid"
 fluid_lookup_start = worker_region.index("public FluidState getFluidState(final BlockPos pos) {")
 fluid_lookup_end = worker_region.index("\n\t}", fluid_lookup_start)
