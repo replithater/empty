@@ -2401,7 +2401,7 @@ assert "blockNode += packedBlockPosZStep;" in snapshot_scan, "normal Z cells mus
 assert "BlockPos.asLong(blockX, blockY, volOriginZ)" not in snapshot_scan, "per-Y-row BlockPos rebasing remains"
 assert "BlockPos.asLong(blockX, blockY, nextBlockZ)" not in snapshot_scan, "per-Z-cell wrap packing remains"
 assert "blockNode += packedBlockPosZStep;" in snapshot_scan, "normal Z steps must increment the packed key"
-assert "BlockPos.asLong(blockX, blockY, nextBlockZ)" in snapshot_scan, "wrapped Z field must rebase without carrying into X"
+assert "blockNode += packedBlockPosZWrapStep;" in snapshot_scan, "wrapped Z field must use a carry-cancelling step without packing"
 assert "long blockNode = BlockPos.asLong(blockX, blockY, blockZ);" not in snapshot_scan, "per-cell BlockPos.asLong call remains"
 assert "blockLightReader.getLightValue(blockNode)" in snapshot_scan and "skyLightReader.getLightValue(blockNode)" in snapshot_scan, "both light layers must share the same incremental key"
 assert "scratch.blockEntityPositions.add(blockNode);" in snapshot_scan, "block-entity positions must reuse the current packed cell key"
@@ -2471,9 +2471,9 @@ print("V38-K translucent quad indices now use allocation-free primitive writers.
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
-print("V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact masked-wrap rebasing.")
+print("V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact carry-safe masked-wrap deltas.")
 print("V38-AF SectionSnapshotBuilder reuses the current packed cell key for block-entity candidate positions.")
-print("V38-AG SectionSnapshotBuilder advances the packed Y field between Z rows and rebases at 12-bit wrap.")
+print("V38-AG SectionSnapshotBuilder advances the packed Y field between Z rows and cancels 12-bit wrap carry arithmetically.")
 print("V38-AH SectionSnapshotBuilder advances X/Y/Z packed fields from one per-volume base with carry-safe wrap deltas.")
 print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
