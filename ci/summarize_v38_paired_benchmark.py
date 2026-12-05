@@ -117,6 +117,7 @@ def render_summary(data: dict[str, Any], input_note: str | None = None) -> str:
         f"- Completed benchmark runs recorded: {len(runs)}",
         f"- Configured repeats per mode: {expected_repeats}",
         f"- Minimum stationary and movement samples per build: {minimum_samples}",
+        f"- Maximum retained frame interval: {config.get('maxValidFrameMs', 30000)} ms",
         f"- Comparison: '{data.get('comparisonMethod', 'not recorded')}'",
         "",
         "Positive percentages mean improvement in V38: higher FPS / 1% lows, or lower frame times / resource values.",
