@@ -939,7 +939,7 @@ snapshot_builder = replace_once(
     "List<BlockTintSource> sources = blockColors.getTintSources(state);",
     """if (state != lastTintState) {
 							lastTintState = state;
-								lastTintSources = blockColors.getTintSources(state);
+							lastTintSources = blockColors.getTintSources(state);
 							}
 							List<BlockTintSource> sources = lastTintSources;""",
     "reuse tint-source list for consecutive identical block states",
