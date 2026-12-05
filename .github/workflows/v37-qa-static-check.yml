@@ -89,6 +89,14 @@ jobs:
           set -euo pipefail
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
 
+      - name: Compile and run unified BlockModelLighter position-cache regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_block_model_lighter_cache.py
+          python3 ci/test_v38_block_model_lighter_cache.py
+          grep -Fq "Long2IntLinkedOpenHashMap" ci/apply_v38_progressive_uploads.py
+          grep -Fq "BlockModelLighterPositionCache" ci/apply_v38_progressive_uploads.py
+
       - name: Compile and run prechecked center-fluid lookup regression
         run: |
           set -euo pipefail
