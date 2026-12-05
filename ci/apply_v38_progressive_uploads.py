@@ -992,6 +992,24 @@ write(mesh_result_codec_rel, mesh_result_codec)
 # V38-O: the codec has exactly four tint resolver rows; hold their bit counts in
 # primitive locals rather than allocating a four-element int[] for every worker job.
 mesh_job_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java"
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    """\t\tif (sparseTints) {
+\t\t\tif (s.sparseTintValues.length != SectionSnapshot.TINT_RESOLVER_COUNT) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValues must be " + SectionSnapshot.TINT_RESOLVER_COUNT + " rows");
+\t\t\t}
+\t\t} else if (s.tints == null || s.tints.length != SectionSnapshot.TINT_RESOLVER_COUNT) {""",
+    """\t\tif (sparseTints) {
+\t\t\tif (s.sparseTintValues.length != SectionSnapshot.TINT_RESOLVER_COUNT) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValues must be " + SectionSnapshot.TINT_RESOLVER_COUNT + " rows");
+\t\t\t}
+\t\t\tif (s.sparseTintValueCounts != null
+\t\t\t\t\t&& s.sparseTintValueCounts.length != SectionSnapshot.TINT_RESOLVER_COUNT) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValueCounts must be " + SectionSnapshot.TINT_RESOLVER_COUNT + " rows");
+\t\t\t}
+\t\t} else if (s.tints == null || s.tints.length != SectionSnapshot.TINT_RESOLVER_COUNT) {""",
+    "validate sparse tint active-count array dimensions",
+)
 mesh_job_codec = read(mesh_job_codec_rel)
 mesh_job_codec = replace_once(
     mesh_job_codec,
@@ -1028,7 +1046,11 @@ count_loop_replacement = (
     + count_inner + "if (sparseRow == null || sparseRow.length > SectionSnapshot.TINT_CELLS) {\n"
     + count_deep + 'throw new IllegalArgumentException("sparseTintValues[" + r + "] has an invalid length");\n'
     + count_inner + "}\n"
-    + count_inner + "tintCount = sparseRow.length;\n"
+    + count_inner + "int activeCount = s.sparseTintValueCounts == null ? sparseRow.length : s.sparseTintValueCounts[r];\n"
+    + count_inner + "if (activeCount < 0 || activeCount > sparseRow.length || activeCount > SectionSnapshot.TINT_CELLS) {\n"
+    + count_deep + 'throw new IllegalArgumentException("sparseTintValues[" + r + "] has an invalid active count");\n'
+    + count_inner + "}\n"
+    + count_inner + "tintCount = activeCount;\n"
     + count_indent + "} else {\n"
     + count_inner + f"for (int i = 0; i < {count_loop_bound}; ++i) {{\n"
     + count_deep + "tintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);\n"
@@ -1095,7 +1117,7 @@ mesh_job_codec = replace_once(
 \t\t\t\t\tbuf.putInt(sparseTints ? row[next++] : row[i]);
 \t\t\t\t}
 \t\t\t}""",
-    """\t\t\tTintMaskValueWriter.writePresentValues(buf, mask, row, sparseTints, SectionSnapshot.TINT_CELLS);""",
+    """\t\t\tTintMaskValueWriter.writePresentValues(buf, mask, row, sparseTints ? rowTintCount : row.length, sparseTints, SectionSnapshot.TINT_CELLS);""",
     "serialize only tint-mask set bits in ascending order",
 )
 write(mesh_job_codec_rel, mesh_job_codec)
