@@ -24,6 +24,7 @@ on:
       - "engine/combine-worker-volume-bounds-checks"
       - "engine/idempotent-tint-mask-bit-writes"
       - "engine/iterate-tint-mask-set-bits"
+      - "engine/split-tint-writer-hot-loops"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
