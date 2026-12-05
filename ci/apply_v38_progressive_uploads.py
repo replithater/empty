@@ -1127,19 +1127,13 @@ section_compiler = replace_once(
 )
 section_compiler = replace_once(
     section_compiler,
-    """int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);
-                workerPaletteCell += CenterPaletteCellCursor.X_STRIDE;
-                BlockState blockState = workerRegion == null ? region.getBlockState(pos)
-                   : workerRegion.getPaletteState(paletteIndex);""",
+    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);",
     """int paletteIndex;
-                BlockState blockState;
                 if (workerRegion == null) {
                    paletteIndex = -1;
-                   blockState = region.getBlockState(pos);
                 } else {
                    paletteIndex = workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);
                    workerPaletteCell += CenterPaletteCellCursor.X_STRIDE;
-                   blockState = workerRegion.getPaletteState(paletteIndex);
                 }""",
     "keep palette cursor work on the worker compile path only",
 )
