@@ -1442,6 +1442,141 @@ dispatcher = dispatcher.replace(
 )
 write(dispatcher_rel, dispatcher)
 
+# V38-AS: pool block-entity candidate arrays across the asynchronous worker lifetime.
+dispatcher = replace_once(
+    dispatcher,
+    "import net.lax1dude.eaglercraft.v1_8.mesh.MeshJobCodec;",
+    "import net.lax1dude.eaglercraft.v1_8.mesh.BlockEntityPositionBufferPool;\nimport net.lax1dude.eaglercraft.v1_8.mesh.MeshJobCodec;",
+    "import bounded block-entity candidate buffer pool",
+)
+dispatcher = replace_once(
+    dispatcher,
+    "private long @Nullable [] workerBlockEntityPositions;",
+    "private long @Nullable [] workerBlockEntityPositions;\n         private int workerBlockEntityPositionCount;",
+    "track active block-entity candidate prefix on compile task",
+)
+dispatcher = replace_once(
+    dispatcher,
+    """            long[] blockEntityPositions;
+            try {
+               snapshot.jobId = jobId;
+               blockEntityPositions = snapshot.blockEntityPositions;
+               tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette, snapshot.blockStatePaletteCount);
+               jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;
+            } finally {
+               SectionSnapshotBuilder.release(snapshot);
+            }
+            net.lax1dude.eaglercraft.v1_8.minecraft.EaglerClientPerf.meshSnapshot(""",
+    """            long[] blockEntityPositions = null;
+            int blockEntityPositionCount = 0;
+            boolean blockEntityPositionsTransferred = false;
+            try {
+               try {
+                  snapshot.jobId = jobId;
+                  blockEntityPositions = snapshot.blockEntityPositions;
+                  blockEntityPositionCount = snapshot.blockEntityPositionCount;
+                  tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette, snapshot.blockStatePaletteCount);
+                  jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;
+               } finally {
+                  SectionSnapshotBuilder.release(snapshot);
+               }
+               net.lax1dude.eaglercraft.v1_8.minecraft.EaglerClientPerf.meshSnapshot(""",
+    "hold block-entity buffer lease through asynchronous worker routing",
+)
+dispatcher = replace_once(
+    dispatcher,
+    """            this.verifyJobBytes = verifyCopy; // exact worker inputs for the 1-in-32 tripwire
+            this.workerBlockEntityPositions = blockEntityPositions;
+            this.workerJobId = jobId;
+            SectionRenderDispatcher.this.workerInFlight.put(jobId, this);
+            return DISPATCH_ROUTED;
+         }""",
+    """            this.verifyJobBytes = verifyCopy; // exact worker inputs for the 1-in-32 tripwire
+            this.workerBlockEntityPositions = blockEntityPositions;
+            this.workerBlockEntityPositionCount = blockEntityPositionCount;
+            this.workerJobId = jobId;
+            SectionRenderDispatcher.this.workerInFlight.put(jobId, this);
+            blockEntityPositionsTransferred = true;
+            return DISPATCH_ROUTED;
+            } finally {
+               if (!blockEntityPositionsTransferred) {
+                  this.workerBlockEntityPositions = null;
+                  this.workerBlockEntityPositionCount = 0;
+                  BlockEntityPositionBufferPool.release(blockEntityPositions);
+               }
+            }
+         }""",
+    "transfer or release block-entity position buffer lease exactly once",
+)
+dispatcher = replace_once(
+    dispatcher,
+    """         private List<BlockEntity> collectBlockEntities() {
+            long[] candidates = this.workerBlockEntityPositions;
+            this.workerBlockEntityPositions = null;
+            if (candidates == null || candidates.length == 0) {
+               return List.of();
+            }
+            List<BlockEntity> out = new ArrayList<>(candidates.length);
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            for (long packedPos : candidates) {
+               pos.set(BlockPos.getX(packedPos), BlockPos.getY(packedPos), BlockPos.getZ(packedPos));
+               BlockEntity blockEntity = this.region.getBlockEntity(pos);
+               if (blockEntity != null) {
+                  out.add(blockEntity);
+               }
+            }
+            return out;
+         }
+
+         void releaseWorkerBlockEntityPositions() {
+            this.workerBlockEntityPositions = null;
+         }""",
+    """         private List<BlockEntity> collectBlockEntities() {
+            long[] candidates = this.workerBlockEntityPositions;
+            int candidateCount = this.workerBlockEntityPositionCount;
+            if (candidates == null || candidateCount == 0) {
+               this.releaseWorkerBlockEntityPositions();
+               return List.of();
+            }
+            List<BlockEntity> out = new ArrayList<>(candidateCount);
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            try {
+               for (int i = 0; i < candidateCount; ++i) {
+                  long packedPos = candidates[i];
+                  pos.set(BlockPos.getX(packedPos), BlockPos.getY(packedPos), BlockPos.getZ(packedPos));
+                  BlockEntity blockEntity = this.region.getBlockEntity(pos);
+                  if (blockEntity != null) {
+                     out.add(blockEntity);
+                  }
+               }
+            } finally {
+               this.releaseWorkerBlockEntityPositions();
+            }
+            return out;
+         }
+
+         void releaseWorkerBlockEntityPositions() {
+            long[] candidates = this.workerBlockEntityPositions;
+            this.workerBlockEntityPositions = null;
+            this.workerBlockEntityPositionCount = 0;
+            BlockEntityPositionBufferPool.release(candidates);
+         }""",
+    "consume active candidate positions and return the retained array",
+)
+dispatcher = replace_once(
+    dispatcher,
+    "            this.workerBlockEntityPositions = null;\n            RenderSection.this.onCompileTaskFinished(this);",
+    "            this.releaseWorkerBlockEntityPositions();\n            RenderSection.this.onCompileTaskFinished(this);",
+    "return worker candidate buffer when retained inputs are released",
+)
+dispatcher = replace_once(
+    dispatcher,
+    "               this.workerBlockEntityPositions = null;\n               int jobId = this.workerJobId;",
+    "               this.releaseWorkerBlockEntityPositions();\n               int jobId = this.workerJobId;",
+    "return worker candidate buffer on task cancellation",
+)
+write(dispatcher_rel, dispatcher)
+
 # V38-E: packed-light scratch arrays are filled sequentially, so the even cell can
 # overwrite each packed byte and the odd cell can set its high nibble without pre-clearing.
 packed_light_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/PackedLightNibbles.java"
@@ -1471,11 +1606,21 @@ section_snapshot = replace_once(
     "public int[] blockStatePalette;\n\t/** Number of valid IDs in the reusable palette backing array. */\n\tpublic int blockStatePaletteCount;",
     "add active block-state palette prefix length",
 )
+section_snapshot = replace_once(
+    section_snapshot,
+    "public long[] blockEntityPositions;",
+    "public long[] blockEntityPositions;\n\t/** Valid prefix length for the pooled candidate-position buffer. */\n\tpublic int blockEntityPositionCount;",
+    "add active block-entity position count",
+)
 write(section_snapshot_rel, section_snapshot)
 
 sparse_tint_row_buffer_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SparseTintRowBuffer.java"
 sparse_tint_row_buffer_source = (engine_source_dir / "SparseTintRowBuffer.java").read_text()
 write(sparse_tint_row_buffer_rel, sparse_tint_row_buffer_source)
+
+block_entity_buffer_pool_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/BlockEntityPositionBufferPool.java"
+block_entity_buffer_pool_source = (engine_source_dir / "BlockEntityPositionBufferPool.java").read_text()
+write(block_entity_buffer_pool_rel, block_entity_buffer_pool_source)
 
 snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java"
 snapshot_builder = read(snapshot_builder_rel)
@@ -1895,6 +2040,72 @@ snapshot_builder = replace_once(
 )
 write(snapshot_builder_rel, snapshot_builder)
 
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "s.blockEntityPositions = null;",
+    "s.blockEntityPositions = null;\n\t\t\ts.blockEntityPositionCount = 0;",
+    "reset block-entity buffer view before scratch reuse",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "snapshot.blockEntityPositions = null;",
+    "snapshot.blockEntityPositions = null;\n\t\tsnapshot.blockEntityPositionCount = 0;",
+    "drop block-entity buffer alias before scratch release",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\ts.blockEntityPositions = scratch.blockEntityPositions.isEmpty()
+\t\t\t\t? null : scratch.blockEntityPositions.toLongArray();""",
+    """\t\tint blockEntityPositionCount = scratch.blockEntityPositions.size();
+\t\ts.blockEntityPositionCount = blockEntityPositionCount;
+\t\tif (blockEntityPositionCount == 0) {
+\t\t\ts.blockEntityPositions = null;
+\t\t} else {
+\t\t\tlong[] positions = BlockEntityPositionBufferPool.acquire(blockEntityPositionCount);
+\t\t\tSystem.arraycopy(scratch.blockEntityPositions.elements(), 0, positions, 0, blockEntityPositionCount);
+\t\t\ts.blockEntityPositions = positions;
+\t\t}""",
+    "reuse bounded block-entity coordinate buffers instead of toLongArray allocations",
+)
+
+write(snapshot_builder_rel, snapshot_builder)
+
+# Compile/run the bounded asynchronous block-entity candidate buffer pool regression.
+block_entity_buffer_test_rel = "tools/v37-gpu-upload-budget-tests/BlockEntityPositionBufferPoolTest.java"
+block_entity_buffer_test = (engine_source_dir / "BlockEntityPositionBufferPoolTest.java").read_text()
+write(block_entity_buffer_test_rel, block_entity_buffer_test)
+with tempfile.TemporaryDirectory(prefix="block-entity-position-pool-") as temp_dir:
+    block_entity_buffer_helper_path = ROOT / block_entity_buffer_pool_rel
+    block_entity_buffer_test_path = ROOT / block_entity_buffer_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(block_entity_buffer_helper_path), str(block_entity_buffer_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.lax1dude.eaglercraft.v1_8.mesh.BlockEntityPositionBufferPoolTest"],
+        check=True,
+    )
+print("V38-AS bounded worker-retained block-entity position buffer pool regression passed.")
+
+# Compile/run the bounded asynchronous block-entity candidate buffer pool regression.
+block_entity_buffer_test_rel = "tools/v37-gpu-upload-budget-tests/BlockEntityPositionBufferPoolTest.java"
+block_entity_buffer_test = (engine_source_dir / "BlockEntityPositionBufferPoolTest.java").read_text()
+write(block_entity_buffer_test_rel, block_entity_buffer_test)
+with tempfile.TemporaryDirectory(prefix="block-entity-position-pool-") as temp_dir:
+    block_entity_buffer_helper_path = ROOT / block_entity_buffer_pool_rel
+    block_entity_buffer_test_path = ROOT / block_entity_buffer_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(block_entity_buffer_helper_path), str(block_entity_buffer_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.lax1dude.eaglercraft.v1_8.mesh.BlockEntityPositionBufferPoolTest"],
+        check=True,
+    )
+print("V38-AS bounded worker-retained block-entity position buffer pool regression passed.")
+
 # Compile/run the exact production counter and exercise duplicate/random marks over all four rows.
 tint_counter_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskCounterTest.java"
 tint_counter_test = (engine_source_dir / "TintMaskCounterTest.java").read_text()
@@ -2107,6 +2318,40 @@ packed_lines[packed_call_start:packed_call_end + 1] = [
     f'{packed_call_name}("{packed_message}", {packed_condition})'
 ]
 v34_guard = "\n".join(packed_lines) + "\n"
+
+# V38-AS replaces the exact-size toLongArray copy with a leased, pooled buffer
+# and carries its active count across CompileTask ownership. Preserve V34's
+# original lifecycle checks against the new active-prefix/release contract.
+v34_guard = replace_once(
+    v34_guard,
+    'check("candidate positions copied before scratch release", "scratch.blockEntityPositions.toLongArray()" in builder)',
+    'check("candidate positions copied before scratch release", "BlockEntityPositionBufferPool.acquire(blockEntityPositionCount)" in builder and "System.arraycopy(scratch.blockEntityPositions.elements(), 0, positions, 0, blockEntityPositionCount)" in builder and "s.blockEntityPositions = positions;" in builder)',
+    "accept pooled candidate array copy before scratch release",
+)
+v34_guard = replace_once(
+    v34_guard,
+    'check("result install resolves only captured candidates", "for (long packedPos : candidates)" in collect and "this.region.getBlockEntity(pos)" in collect)',
+    'check("result install resolves only captured candidates", "for (int i = 0; i < candidateCount; ++i)" in collect and "this.region.getBlockEntity(pos)" in collect)',
+    "accept active-prefix candidate iteration",
+)
+v34_guard = replace_once(
+    v34_guard,
+    'check("candidate array cleared before resolution", "this.workerBlockEntityPositions = null;" in collect)',
+    'check("candidate array released after resolution", "this.releaseWorkerBlockEntityPositions();" in collect and "finally" in collect)',
+    "accept idempotent candidate release after active-prefix resolution",
+)
+v34_guard = replace_once(
+    v34_guard,
+    'check("cancel releases retained candidates", "this.workerBlockEntityPositions = null;" in compile_task.split("public void cancel()", 1)[1])',
+    'check("cancel releases retained candidates", "this.releaseWorkerBlockEntityPositions();" in compile_task.split("public void cancel()", 1)[1])',
+    "accept pooled candidate release on cancellation",
+)
+v34_guard = replace_once(
+    v34_guard,
+    'check("normal retained-input cleanup releases candidates", "private void releaseRetainedInputs()" in compile_task and "this.workerBlockEntityPositions = null;" in compile_task.split("private void releaseRetainedInputs()", 1)[1].split("/** Reproduce", 1)[0])',
+    'check("normal retained-input cleanup releases candidates", "private void releaseRetainedInputs()" in compile_task and "this.releaseWorkerBlockEntityPositions();" in compile_task.split("private void releaseRetainedInputs()", 1)[1].split("/** Reproduce", 1)[0])',
+    "accept pooled candidate release on normal retained-input cleanup",
+)
 write(v34_guard_rel, v34_guard)
 
 # Compile/run block-state identity-run palette ID cache test.
@@ -2536,6 +2781,7 @@ mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/
 tint_mask_reader = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueReader.java").read_text()
 section_snapshot = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
+block_entity_pool = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/BlockEntityPositionBufferPool.java").read_text()
 
 assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
 assert "remainingBytes()" in budget and "remainingAllocations()" in budget, "strict budget must expose remaining allowance"
@@ -2770,6 +3016,43 @@ assert "this.stagedAllocationDeferredOrder.removeLast()" in uber, "deferred keys
 assert "catch (RuntimeException | Error failure)" in uber, "failed uploads must requeue their live staged records"
 assert "simulated staging-copy failure" in (root / "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text(), "upload exception recovery regression is missing"
 assert "cancelled entry behind blocked uploads is reclaimed without GPU budget" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "budget-free cancellation regression is missing"
+assert "public int blockEntityPositionCount;" in section_snapshot, "snapshot must carry the active block-entity position count"
+assert "BlockEntityPositionBufferPool.acquire(blockEntityPositionCount)" in snapshot_builder, "snapshot builder must acquire a bounded retained candidate buffer"
+assert "scratch.blockEntityPositions.elements()" in snapshot_builder and "System.arraycopy" in snapshot_builder, "snapshot builder must copy only the active candidate prefix into the lease"
+assert "scratch.blockEntityPositions.toLongArray()" not in snapshot_builder, "per-snapshot block-entity position array allocation remains"
+assert "s.blockEntityPositionCount = blockEntityPositionCount;" in snapshot_builder, "snapshot builder must publish the active candidate count"
+assert "snapshot.blockEntityPositionCount = 0;" in snapshot_builder, "snapshot release must clear the candidate count alias"
+assert "private int workerBlockEntityPositionCount;" in dispatcher, "CompileTask must retain the candidate active count"
+assert "blockEntityPositionCount = snapshot.blockEntityPositionCount;" in dispatcher, "dispatch must capture the active count before snapshot release"
+assert "blockEntityPositionsTransferred" in dispatcher and "if (!blockEntityPositionsTransferred)" in dispatcher, "dispatcher must release leases on every fallback or exception path"
+assert "BlockEntityPositionBufferPool.release(blockEntityPositions);" in dispatcher, "untransferred candidate leases must return to the pool"
+assert "for (int i = 0; i < candidateCount; ++i)" in dispatcher, "block-entity collection must ignore spare candidate capacity"
+assert "BlockEntityPositionBufferPool.release(candidates);" in dispatcher, "completed/cancelled CompileTasks must return candidate buffers"
+assert "this.releaseWorkerBlockEntityPositions();" in dispatcher, "retained input release and cancellation must share the idempotent pool return path"
+assert "MAX_POOL_ENTRIES = 64" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/BlockEntityPositionBufferPool.java").read_text(), "candidate buffer pool entry count must remain bounded"
+assert "MAX_RETAINED_CAPACITY = 256" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/BlockEntityPositionBufferPool.java").read_text(), "candidate buffer retained capacity must remain bounded"
+assert "public int blockEntityPositionCount;" in section_snapshot, "snapshot must carry the active candidate-position prefix"
+assert "BlockEntityPositionBufferPool.acquire(blockEntityPositionCount)" in snapshot_builder, "snapshot builder must acquire pooled candidate storage"
+assert "System.arraycopy(scratch.blockEntityPositions.elements(), 0, positions, 0, blockEntityPositionCount)" in snapshot_builder, "builder must copy only the active candidate positions"
+assert "scratch.blockEntityPositions.toLongArray()" not in snapshot_builder, "per-snapshot candidate array copy remains"
+assert "s.blockEntityPositionCount = blockEntityPositionCount;" in snapshot_builder, "snapshot must publish its candidate count"
+assert "snapshot.blockEntityPositionCount = 0;" in snapshot_builder, "snapshot release must drop the active candidate count"
+assert "private int workerBlockEntityPositionCount;" in dispatcher, "CompileTask must retain the candidate active prefix"
+assert "blockEntityPositionCount = snapshot.blockEntityPositionCount;" in dispatcher, "dispatch must capture candidate count before snapshot release"
+assert "blockEntityPositionsTransferred" in dispatcher and "if (!blockEntityPositionsTransferred)" in dispatcher, "dispatch must transfer candidate buffer ownership only after submit"
+assert "BlockEntityPositionBufferPool.release(blockEntityPositions);" in dispatcher, "untransferred candidate buffers must return to the pool on fallback/error"
+assert dispatcher.index("this.workerBlockEntityPositions = blockEntityPositions;") < dispatcher.index("SectionRenderDispatcher.this.workerInFlight.put(jobId, this);"), "CompileTask must publish leased inputs before worker completion can be routed"
+assert "this.workerBlockEntityPositionCount = 0;" in dispatcher, "candidate active count must be cleared on every task cleanup"
+candidate_start = dispatcher.index("private List<BlockEntity> collectBlockEntities()")
+candidate_end = dispatcher.index("void releaseWorkerBlockEntityPositions()", candidate_start)
+candidate_method = dispatcher[candidate_start:candidate_end]
+assert "finally" in candidate_method and "this.releaseWorkerBlockEntityPositions();" in candidate_method, "candidate buffer must be returned even when block-entity lookup fails"
+assert "int candidateCount = this.workerBlockEntityPositionCount;" in candidate_method, "worker result must read the active candidate prefix"
+assert "for (int i = 0; i < candidateCount; ++i)" in candidate_method, "candidate collection must iterate only active positions"
+assert "candidates.length" not in candidate_method, "candidate collection must not treat spare capacity as valid positions"
+assert "BlockEntityPositionBufferPool.release(candidates);" in dispatcher, "task completion/cancellation must release candidate arrays"
+assert "this.releaseWorkerBlockEntityPositions();" in dispatcher, "task cleanup paths must use one idempotent pool-return method"
+assert "MAX_POOL_ENTRIES = 64" in block_entity_pool and "MAX_RETAINED_CAPACITY = 256" in block_entity_pool, "candidate array retention must stay bounded"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
@@ -2939,4 +3222,6 @@ print("V38-T worker region caches tint resolver identity rows and resets the cac
 print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
 print("V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool.")
 print("V38-AR SectionSnapshotBuilder reuses its palette backing array and sends only the active ID prefix.")
+print("V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion.")
+print("V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
