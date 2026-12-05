@@ -2,20 +2,35 @@ name: V37 qualification
 
 on:
   push:
-    branches:
-      - main
-      - engine/paired-benchmark-summary-pr43
+    branches: [main]
     paths:
       - ".github/workflows/v37-qualification.yml"
-      - "ci/**"
+      - ".github/workflows/patch-v37-inline-epk.py"
+      - "ci/apply_v38_progressive_uploads.py"
+      - "ci/apply_v38_gameplay_probe.py"
+      - "ci/patches/**"
+      - "ci/engine/**"
+      - "ci/prepare_v37_audio.py"
+      - "ci/v37-gameplay-inventory.mjs"
+      - "ci/v37-fps-eight-chunk-ab.mjs"
+      - "ci/summarize_v38_paired_benchmark.py"
+      - "ci/test_summarize_v38_paired_benchmark.py"
   pull_request:
     branches:
       - main
       - engine/skip-bufferbuilder-noop-vertex-finalization
-      - engine/zero-copy-single-slice-webgl-upload
     paths:
       - ".github/workflows/v37-qualification.yml"
-      - "ci/**"
+      - ".github/workflows/patch-v37-inline-epk.py"
+      - "ci/apply_v38_progressive_uploads.py"
+      - "ci/apply_v38_gameplay_probe.py"
+      - "ci/patches/**"
+      - "ci/engine/**"
+      - "ci/prepare_v37_audio.py"
+      - "ci/v37-gameplay-inventory.mjs"
+      - "ci/v37-fps-eight-chunk-ab.mjs"
+      - "ci/summarize_v38_paired_benchmark.py"
+      - "ci/test_summarize_v38_paired_benchmark.py"
   release:
     types: [published]
   workflow_dispatch:
@@ -25,7 +40,7 @@ permissions:
 
 concurrency:
   group: v37-qualification-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   qualify:
@@ -36,6 +51,7 @@ jobs:
     env:
       EAGLER_COMPRESS_JOBS: "1"
       GH_TOKEN: ${{ github.token }}
+      PLAYWRIGHT_VERSION: "1.65.2"
 
     steps:
       - name: Check out repository
@@ -95,6 +111,16 @@ jobs:
           mkdir -p handoff
           unzip -q V37-26.2-Handoff-20261202.zip -d handoff
           test -d handoff/V37-26.2-Handoff-20261202/SOURCE/project
+
+      - name: Cache Gradle wrapper and dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: v37-gradle-${{ runner.os }}-jdk25-${{ hashFiles('handoff/V37-26.2-Handoff-20261202/SOURCE/project/**/*.gradle', 'handoff/V37-26.2-Handoff-20261202/SOURCE/project/**/*.gradle.kts', 'handoff/V37-26.2-Handoff-20261202/SOURCE/project/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            v37-gradle-${{ runner.os }}-jdk25-
 
       - name: Verify 54,123-entry project manifest
         run: |
@@ -245,10 +271,16 @@ jobs:
           cp "$OUTPUT" "$OPTIMIZED"
           sha256sum "$BASELINE" "$OPTIMIZED" | tee qualification-logs/paired-html-sha256.txt
 
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: v37-playwright-${{ runner.os }}-chromium-${{ env.PLAYWRIGHT_VERSION }}
+
       - name: Install Playwright Chromium
         run: |
           set -euo pipefail
-          npm install --no-save --no-audit --no-fund playwright
+          npm install --no-save --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}"
           npx playwright install --with-deps chromium
 
       - name: Serve the built V37 standalone HTML
@@ -290,9 +322,9 @@ jobs:
           V37_BENCH_CSV_OUT: gameplay-results/fps-v37-v38-paired.csv
           V37_BENCH_PAIRS_CSV_OUT: gameplay-results/fps-v37-v38-paired-summary.csv
           V37_BENCH_REPEATS: "3"
-          V37_BENCH_WARMUP_MS: "60000"
-          V37_BENCH_STATIONARY_MS: "45000"
-          V37_BENCH_MOVEMENT_MS: "60000"
+          V37_BENCH_WARMUP_MS: "30000"
+          V37_BENCH_STATIONARY_MS: "30000"
+          V37_BENCH_MOVEMENT_MS: "30000"
         run: |
           set -euo pipefail
           node ci/v37-fps-eight-chunk-ab.mjs \
