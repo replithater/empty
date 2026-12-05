@@ -2088,24 +2088,6 @@ with tempfile.TemporaryDirectory(prefix="block-entity-position-pool-") as temp_d
     )
 print("V38-AS bounded worker-retained block-entity position buffer pool regression passed.")
 
-# Compile/run the bounded asynchronous block-entity candidate buffer pool regression.
-block_entity_buffer_test_rel = "tools/v37-gpu-upload-budget-tests/BlockEntityPositionBufferPoolTest.java"
-block_entity_buffer_test = (engine_source_dir / "BlockEntityPositionBufferPoolTest.java").read_text()
-write(block_entity_buffer_test_rel, block_entity_buffer_test)
-with tempfile.TemporaryDirectory(prefix="block-entity-position-pool-") as temp_dir:
-    block_entity_buffer_helper_path = ROOT / block_entity_buffer_pool_rel
-    block_entity_buffer_test_path = ROOT / block_entity_buffer_test_rel
-    subprocess.run(
-        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
-         str(block_entity_buffer_helper_path), str(block_entity_buffer_test_path)],
-        check=True,
-    )
-    subprocess.run(
-        ["java", "-cp", temp_dir, "net.lax1dude.eaglercraft.v1_8.mesh.BlockEntityPositionBufferPoolTest"],
-        check=True,
-    )
-print("V38-AS bounded worker-retained block-entity position buffer pool regression passed.")
-
 # Compile/run the exact production counter and exercise duplicate/random marks over all four rows.
 tint_counter_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskCounterTest.java"
 tint_counter_test = (engine_source_dir / "TintMaskCounterTest.java").read_text()
@@ -3053,6 +3035,10 @@ assert "candidates.length" not in candidate_method, "candidate collection must n
 assert "BlockEntityPositionBufferPool.release(candidates);" in dispatcher, "task completion/cancellation must release candidate arrays"
 assert "this.releaseWorkerBlockEntityPositions();" in dispatcher, "task cleanup paths must use one idempotent pool-return method"
 assert "MAX_POOL_ENTRIES = 64" in block_entity_pool and "MAX_RETAINED_CAPACITY = 256" in block_entity_pool, "candidate array retention must stay bounded"
+assert "CAPACITIES = {4, 8, 16, 32, 64, 128, 256}" in block_entity_pool, "candidate pool must use seven geometric capacity buckets"
+assert "for (int bucket = firstBucket; bucket < BUCKETS.length; ++bucket)" in block_entity_pool, "candidate pool acquisition must probe a fixed number of capacity buckets"
+assert "BUCKETS[bucket].pollFirst()" in block_entity_pool and "++pooledEntries" in block_entity_pool, "bucketed pool must update its bounded retained-entry count"
+assert "POOL.iterator()" not in block_entity_pool, "linear scan of retained candidate buffers remains"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
@@ -3223,5 +3209,6 @@ print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during mark
 print("V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool.")
 print("V38-AR SectionSnapshotBuilder reuses its palette backing array and sends only the active ID prefix.")
 print("V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion.")
-print("V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion.")
+print("V38-AU BlockEntityPositionBufferPool uses seven fixed geometric buckets and bounded best-fit probes instead of scanning retained arrays.")
+
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")

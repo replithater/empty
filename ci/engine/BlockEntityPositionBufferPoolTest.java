@@ -43,6 +43,26 @@ public final class BlockEntityPositionBufferPoolTest {
                 "capacity must grow geometrically when a larger section needs more positions");
         BlockEntityPositionBufferPool.release(grown);
 
+        // Bucket selection must choose the smallest retained capacity that satisfies the request.
+        BlockEntityPositionBufferPool.clear();
+        long[] four = BlockEntityPositionBufferPool.acquire(4);
+        long[] eight = BlockEntityPositionBufferPool.acquire(8);
+        long[] thirtyTwo = BlockEntityPositionBufferPool.acquire(32);
+        BlockEntityPositionBufferPool.release(thirtyTwo);
+        BlockEntityPositionBufferPool.release(eight);
+        BlockEntityPositionBufferPool.release(four);
+        check(BlockEntityPositionBufferPool.bucketCount() == 7,
+                "capacity lookup must remain bounded to seven geometric buckets");
+        check(BlockEntityPositionBufferPool.bucketCapacity(0) == 4
+                && BlockEntityPositionBufferPool.bucketCapacity(6) == 256,
+                "capacity buckets must cover the retained 4..256 range");
+        check(BlockEntityPositionBufferPool.acquire(5) == eight,
+                "request must select the smallest retained bucket that fits");
+        BlockEntityPositionBufferPool.release(eight);
+        check(BlockEntityPositionBufferPool.acquire(17) == thirtyTwo,
+                "larger requests must skip undersized buckets and reuse the next fitting capacity");
+        BlockEntityPositionBufferPool.release(thirtyTwo);
+
         long[] medium = BlockEntityPositionBufferPool.acquire(257);
         check(medium.length == 257, "large sparse candidate arrays should avoid being retained oversized");
         int poolBeforeLargeRelease = BlockEntityPositionBufferPool.pooledArrayCount();
@@ -74,6 +94,6 @@ public final class BlockEntityPositionBufferPoolTest {
         BlockEntityPositionBufferPool.release(candidateBuffer);
 
         BlockEntityPositionBufferPool.clear();
-        System.out.println("BlockEntityPositionBufferPoolTest PASS reuse=true growth=true activePrefix=true boundedEntries=true");
+        System.out.println("BlockEntityPositionBufferPoolTest PASS reuse=true growth=true bestFitBuckets=7 activePrefix=true boundedEntries=true");
     }
 }
