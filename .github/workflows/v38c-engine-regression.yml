@@ -82,6 +82,8 @@ jobs:
           grep -Fq "V38-K mesh result encoder reuses the layer map and removes temporary reference arrays" engine-results/v38-overlay.log
           grep -Fq "SparseTintRowBufferTest PASS reuse=true growth=true maxCells=5832" engine-results/v38-overlay.log
           grep -Fq "V38-L sparse tint row buffers retain capacity in the bounded scratch pool" engine-results/v38-overlay.log
+          grep -Fq "SparseTintRowBufferTest PASS reuse=true growth=true maxCells=5832" engine-results/v38-overlay.log
+          grep -Fq "V38-L sparse tint row buffers retain capacity in the bounded scratch pool" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
