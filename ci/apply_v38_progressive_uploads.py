@@ -1116,6 +1116,22 @@ tint_cursor_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintCel
 tint_cursor_source = (engine_source_dir / "TintCellCursor.java").read_text()
 write(tint_cursor_rel, tint_cursor_source)
 
+sparse_tint_buffer_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SparseTintRowBuffer.java"
+sparse_tint_buffer_source = (engine_source_dir / "SparseTintRowBuffer.java").read_text()
+write(sparse_tint_buffer_rel, sparse_tint_buffer_source)
+
+section_snapshot_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java"
+section_snapshot = read(section_snapshot_rel)
+section_snapshot = replace_once(
+    section_snapshot,
+    """\tpublic int[][] sparseTintValues;""",
+    """\tpublic int[][] sparseTintValues;
+\t/** Active count for each sparse tint row; backing rows may have spare capacity. */
+\tpublic int[] sparseTintValueCounts;""",
+    "add sparse tint row active-count metadata",
+)
+write(section_snapshot_rel, section_snapshot)
+
 snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java"
 snapshot_builder = read(snapshot_builder_rel)
 # V38-L: the only production caller runs sectionHasFluid() before build(); workerable
