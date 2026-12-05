@@ -315,3 +315,22 @@ The baseline cache workflow changes are deliberately conservative: a cold miss r
 - **Source provenance:** retain `SOURCE/project/receipt.json` and verify source/binary lineage before any drop-in distribution.
 
 Keep all candidate PRs in draft state until their relevant correctness, gameplay and paired-performance gates are complete. No V38 FPS uplift is claimed.
+
+## Execution update — 2026-12-05, 19:14 UTC
+
+### V38-AX: unified BlockModelLighter position cache (PR #64)
+
+A new draft experiment replaces the two separate 100-entry linked position maps in BlockModelLighter.Cache with one 512-slot open-addressed primitive table. It stores packed brightness and shade brightness under shared position keys while retaining independent 100-entry FIFO windows for each value type. SectionCompiler's enable/disable lifecycle is unchanged; disable() clears the unified table at the existing per-section boundary.
+
+The helper's deterministic differential test compares 250,000 operations against two independent LinkedHashMap reference models and covers disjoint windows, shared-key eviction, no FIFO refresh on update, hash collisions, tombstone reuse and clear/reset. The fast regression passed on run #228 after correcting one test-fixture key collision. The full V38 overlay applied the renderer rewrite and ran the new differential test successfully twice in run #193, but that run still failed its final workflow gate because the descriptive V38-AX summary marker was not emitted from the overlay itself. The marker is now emitted directly after the BlockModelLighter.java rewrite; the corrected full run #196 is in progress. Fast run #233 is also in progress. Paired qualification run #132 is queued.
+
+**Decision:** experimental only. No frame-time or FPS gain has been demonstrated. Keep the PR draft until the current full V38 run, repaired gameplay qualification, and complete 12-pair V37/V38 report pass. Compare p95/p99 frame time and worker CPU as well as median FPS; the primitive table's extra probe/hash work could offset the reduced linked-map overhead.
+
+### Current qualification status
+
+- PR #64 / V38-AX: fast differential test passed on the corrected fixture; latest fast #233, full V38 #196 and paired qualification #132 are active or queued.
+- The preceding full run #193 showed the V38-AX test and all earlier isolated regressions passing, but failed the final output-marker gate. This is a workflow evidence issue now corrected, not yet a fully green engine run.
+- Qualification #111 reached the alternating paired A/B step after the gameplay inventory step failed. The repaired synchronous slot-helper branch is PR #58; its qualification is still needed to establish a clean gameplay pass.
+- Qualification runs #122 and #123 are still in standalone paired-build steps; #125 remains queued. These do not yet provide a complete 12-pair report.
+- No physical-GPU validation has been performed. Hosted headless Chromium measurements are only same-runner relative data.
+
