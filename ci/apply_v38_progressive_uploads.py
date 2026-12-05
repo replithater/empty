@@ -2593,7 +2593,7 @@ staged_vertex_buffer = replace_once(
 )
 write(staged_vertex_buffer_rel, staged_vertex_buffer)
 assert "VertexScatterUploadPolicy.useSingleSliceScatter(vertexSliceCount)" in staged_vertex_buffer, "single-slice scatter policy must gate the direct source-buffer upload"
-assert "vertexGpuBuffer.slice(singleSliceDraw.vertexOffset, singleSliceBytes)" in staged_vertex_buffer, "single-slice upload must write to the draw's exact packed destination offset"
+assert "vertexGpuBuffer.slice(oneDraw.vertexOffset, singleSliceBytes)" in staged_vertex_buffer, "single-slice upload must write to the draw's exact packed destination offset"
 assert "scratch.put(slice.byteBuffer())" in staged_vertex_buffer, "multi-slice packed fallback must remain available"
 assert staged_vertex_buffer.count("commandEncoder.writeToBuffer(") >= 2, "direct upload must retain both scatter and packed vertex writes"
 # Compile and run the policy regression against the helper written into the source tree.
