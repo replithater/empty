@@ -1822,6 +1822,26 @@ with tempfile.TemporaryDirectory(prefix="tint-mask-counter-") as temp_dir:
         check=True,
     )
 print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
+print("V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool.")
+
+# Compile/run sparse tint row reuse and active-prefix serialization.
+sparse_tint_row_test_rel = "tools/v37-gpu-upload-budget-tests/SparseTintRowBufferTest.java"
+sparse_tint_row_test = (engine_source_dir / "SparseTintRowBufferTest.java").read_text()
+write(sparse_tint_row_test_rel, sparse_tint_row_test)
+with tempfile.TemporaryDirectory(prefix="sparse-tint-row-buffer-") as temp_dir:
+    sparse_tint_helper_path = ROOT / sparse_tint_row_buffer_rel
+    sparse_tint_writer_path = ROOT / tint_mask_writer_rel
+    sparse_tint_test_path = ROOT / sparse_tint_row_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(sparse_tint_helper_path), str(sparse_tint_writer_path), str(sparse_tint_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.lax1dude.eaglercraft.v1_8.mesh.SparseTintRowBufferTest"],
+        check=True,
+    )
+print("V38-AQ sparse tint row reuse and active-prefix serialization regression passed.")
 
 # Compile/run the exact tint-mask idempotence equivalence test.
 tint_mask_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskIdempotenceTest.java"
@@ -2471,7 +2491,8 @@ assert "putBuffer(out, pos, mesh.vertexBuffer())" in mesh_result_codec, "result 
 assert "int[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT]" not in mesh_job_codec, "per-job tint count scratch array remains"
 assert "int tintCount0 = 0;" in mesh_job_codec and "int tintCount3 = 0;" in mesh_job_codec, "four scalar tint counters must be present"
 assert "Integer.bitCount(s.tintMask[r][i] & 0xFF)" in mesh_job_codec, "dense tint fallback must retain mask counting"
-assert "tintCount = sparseRow.length;" in mesh_job_codec, "sparse tint count must come from its compact value row"
+assert "int activeCount = s.sparseTintValueCounts == null ? sparseRow.length : s.sparseTintValueCounts[r];" in mesh_job_codec, "sparse tint count must come from the active prefix, not backing capacity"
+assert "s.sparseTintValueCounts.length != SectionSnapshot.TINT_RESOLVER_COUNT" in mesh_job_codec, "sparse tint active-count dimensions must be checked"
 assert "sparseRow.length > SectionSnapshot.TINT_CELLS" in mesh_job_codec, "sparse tint row length must be bounded by the mask domain"
 sparse_count_start = mesh_job_codec.index("if (sparseTints) {", mesh_job_codec.index("int tintCount = 0;"))
 sparse_count_end = mesh_job_codec.index("} else {", sparse_count_start)
@@ -2482,12 +2503,12 @@ assert "rowTintCount" in mesh_job_codec and "buf.putShort((short) rowTintCount)"
 tint_values_start = mesh_job_codec.index("int rowTintCount =")
 tint_values_end = mesh_job_codec.index("return buf.array();", tint_values_start)
 tint_values_section = mesh_job_codec[tint_values_start:tint_values_end]
-assert "TintMaskValueWriter.writePresentValues(buf, mask, row, sparseTints, SectionSnapshot.TINT_CELLS);" in tint_values_section, "job codec must serialize tint values by mask set bits"
+assert "TintMaskValueWriter.writePresentValues(buf, mask, row, sparseTints ? rowTintCount : row.length, sparseTints, SectionSnapshot.TINT_CELLS);" in tint_values_section, "job codec must serialize only active sparse tint values"
 assert "for (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i)" not in tint_values_section, "dense tint cell scan remains in job encoding"
 tint_writer = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueWriter.java").read_text()
 assert "Integer.numberOfTrailingZeros(bits)" in tint_writer and "bits &= bits - 1;" in tint_writer, "tint value writer must consume set bits in ascending order"
 assert "int byteCount = Integer.bitCount(bits);" in tint_writer, "sparse writer must count populated bits in the same byte pass"
-assert "byteCount > row.length - next" in tint_writer and "if (next != row.length)" in tint_writer, "sparse writer must reject row/mask count mismatches without a pre-count pass"
+assert "byteCount > activeCount - next" in tint_writer and "if (next != activeCount)" in tint_writer, "sparse writer must validate the active prefix without serializing retained capacity"
 assert "int fullBytes = tintCellCount >>> 3;" in tint_writer and "int tailBits = tintCellCount & 7;" in tint_writer, "tint mask byte prefix and partial tail must be split before iteration"
 assert "if (cell < tintCellCount)" not in tint_writer, "per-set-bit tint cell bounds branch remains"
 assert "sparse ? row[next++] : row[cell]" not in tint_writer, "per-set-bit sparse/dense mode branch remains"
@@ -2545,7 +2566,10 @@ assert "Arrays.fill(this.skyLight" not in snapshot_builder, "redundant sky-light
 assert "Arrays.fill(this.biomeQuartIds" not in snapshot_builder, "constant-zero biome IDs should not be cleared each snapshot"
 assert not re.search(r"\b(?:this\.)?biomeQuartIds\s*\[[^\]]+\]\s*(?:=|\+=|\|=|&=)", snapshot_builder), "biome ID scratch must remain immutable zeroes"
 assert "Arrays.fill(this.sparseTints" not in snapshot_builder, "sparse tint references should not be cleared twice"
-assert "Arrays.fill(scratch.sparseTints, null)" in snapshot_builder, "release must clear sparse tint references before pooling scratch"
+assert "snapshot.sparseTintValues = null;" in snapshot_builder and "snapshot.sparseTintValueCounts = null;" in snapshot_builder, "release must drop snapshot aliases while retaining pooled row buffers"
+assert "SparseTintRowBuffer.ensureCapacity(reusableRow, count)" in snapshot_builder, "capture must reuse retained sparse tint storage"
+assert "s.sparseTintValueCounts = this.tintCounts;" in snapshot_builder, "snapshot must carry exact active row counts"
+assert "Arrays.fill(scratch.sparseTints, null)" not in snapshot_builder, "release must not discard reusable row capacity"
 assert "sparseTints[r] = captureTintValues" in snapshot_builder, "every sparse tint row must be overwritten during build"
 assert "BlockState lastPaletteState = null;" in snapshot_builder, "snapshot builder must initialize its palette ID identity cache"
 assert "int lastPaletteIndex = -1;" in snapshot_builder, "snapshot builder must initialize the palette-index run cache"
@@ -2802,4 +2826,5 @@ print("V38-Y worker result installation iterates map keys and performs direct va
 print("V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map without boxed job IDs.")
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
 print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
+print("V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
