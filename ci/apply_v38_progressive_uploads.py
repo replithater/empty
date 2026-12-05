@@ -1705,7 +1705,7 @@ snapshot_builder = replace_once(
 )
 snapshot_builder = replace_once(
     snapshot_builder,
-    "\tprivate static void markTintCell(final byte[] mask, final int cell) {\n\t\tint byteIndex = cell >> 3;\n\t\tint bit = 1 << (cell & 7);\n\t\tmask[byteIndex] |= (byte) bit;\n\t}\n",
+    "\t\tprivate static void markTintCell(final byte[] mask, final int cell) {\n\t\t\tint byteIndex = cell >> 3;\n\t\t\tint bit = 1 << (cell & 7);\n\t\t\tmask[byteIndex] |= (byte) bit;\n\t\t}",
     "",
     "remove obsolete unconditional mask marker",
 )
