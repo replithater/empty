@@ -2523,21 +2523,7 @@ print("V38-AJ BufferBuilder skips completed non-line endLastVertex no-ops while 
 # V38-AL: a single vertex slice can be submitted directly with one GPU write,
 # bypassing the intermediate CPU scratch copy while keeping the same write-call count.
 vertex_scatter_policy_rel = "game/src/main/java/net/minecraft/client/renderer/VertexScatterUploadPolicy.java"
-vertex_scatter_policy = r"""package net.minecraft.client.renderer;
-
-/** Selects the zero-copy WebGL vertex-slice path only when it costs no extra GPU writes. */
-public final class VertexScatterUploadPolicy {
-   private VertexScatterUploadPolicy() {
-   }
-
-   public static boolean useSingleSliceScatter(int sliceCount) {
-      if (sliceCount < 0) {
-         throw new IllegalArgumentException("sliceCount cannot be negative");
-      }
-      return sliceCount == 1;
-   }
-}
-"""
+vertex_scatter_policy = (engine_source_dir / "VertexScatterUploadPolicy.java").read_text()
 write(vertex_scatter_policy_rel, vertex_scatter_policy)
 
 staged_vertex_buffer_rel = "game/src/main/java/net/minecraft/client/renderer/StagedVertexBuffer.java"
