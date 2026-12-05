@@ -33,6 +33,7 @@ on:
       - "engine/keyset-worker-rendered-layers"
       - "engine/cache-snapshot-block-state-ids"
       - "engine/cache-snapshot-air-state"
+      - "engine/cache-snapshot-block-entity"
       - "engine/cache-snapshot-palette-index"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
@@ -124,6 +125,7 @@ jobs:
           grep -Fq "V38-AA SectionSnapshotBuilder caches isAir alongside Block.getId" engine-results/v38-overlay.log
           grep -Fq "V38-AB SectionSnapshotBuilder caches palette indices alongside Block IDs and air flags across contiguous identical BlockState identities" engine-results/v38-overlay.log
           grep -Fq "V38-AC SectionSnapshotBuilder caches block-entity capability for consecutive interior BlockState identity runs" engine-results/v38-overlay.log
+          grep -Fq "V38-AD SectionSnapshotBuilder shares one lazy center-state metadata gate for block entities and tint sources" engine-results/v38-overlay.log
           grep -Fq "V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
