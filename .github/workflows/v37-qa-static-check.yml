@@ -137,6 +137,8 @@ jobs:
           grep -Fq "lastPaletteIndex = paletteMap.get(paletteId)" ci/apply_v38_progressive_uploads.py
           grep -Fq "indices[cell] = lastPaletteIndex" ci/apply_v38_progressive_uploads.py
           grep -Fq "cachedPaletteLookups" ci/engine/BlockStateIdRunCacheTest.java
+          grep -Fq "cachedBlockEntityChecks" ci/engine/BlockStateIdRunCacheTest.java
+          grep -Fq "lastBlockEntityStateHasBlockEntity = state.hasBlockEntity()" ci/apply_v38_progressive_uploads.py
           grep -Fq "TintSourceIdentityCacheTest PASS" ci/engine/TintSourceIdentityCacheTest.java
           grep -Fq "TintCellCursorTest PASS" ci/engine/TintCellCursorTest.java
           grep -Fq "MeshSortIndexWriterTest PASS" ci/engine/MeshSortIndexWriterTest.java
