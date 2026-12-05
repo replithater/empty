@@ -34,6 +34,7 @@ on:
       - "engine/cache-snapshot-block-state-ids"
       - "engine/cache-snapshot-air-state"
       - "engine/cache-snapshot-block-entity"
+      - "engine/cache-snapshot-center-metadata"
       - "engine/cache-snapshot-palette-index"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
@@ -167,6 +168,7 @@ jobs:
                -o -name "MeshResultCodec.java" \
                -o -name "MeshSortIndexWriter.java" \
                -o -name "MeshWorkerRuntime.java" -o -name "WorkerRenderSectionRegion.java" \
+               -o -name "BlockPos.java" \
                -o -iname "*worker*result*.java" \) \
             -print -exec cp --parents {} engine-results/source/ \;
 
