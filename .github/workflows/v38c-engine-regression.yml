@@ -18,6 +18,7 @@ on:
       - "engine/avoid-encoding-inline-fallback-jobs"
       - "engine/primitive-translucent-index-writes"
       - "engine/trust-fluid-precheck-in-snapshot"
+      - "engine/remove-mesh-result-encode-temporary-arrays"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -86,6 +87,7 @@ jobs:
           grep -Fq "MeshSortIndexWriterTest PASS quadStarts=10 shortAndInt=true nativeAndByteBuffer=true" engine-results/v38-overlay.log
           grep -Fq "V38-K translucent quad indices now use allocation-free primitive writers" engine-results/v38-overlay.log
           grep -Fq "V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate" engine-results/v38-overlay.log
+          grep -Fq "V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
@@ -120,6 +122,7 @@ jobs:
                -o -name "MeshJobCodec.java" \
                -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
+               -o -name "MeshResultCodec.java" \
                -o -name "MeshSortIndexWriter.java" \
                -o -name "MeshWorkerRuntime.java" -o -name "WorkerRenderSectionRegion.java" \
                -o -iname "*worker*result*.java" \) \
