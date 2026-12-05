@@ -47,6 +47,14 @@ jobs:
           set -euo pipefail
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
 
+      - name: Compile and run V38 external mesh byte-view regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_external_mesh_byte_view.py
+          python3 ci/test_v38_external_mesh_byte_view.py
+          grep -Fq "ByteBuffer.wrap(src, off, len).order(ByteOrder.nativeOrder())" ci/apply_v38_progressive_uploads.py
+          grep -Fq "this.externalBuffer = externalBuffer.slice().order(externalBuffer.order())" ci/apply_v38_progressive_uploads.py
+
       - name: Compile and run bounded staged-upload queue-walk regression
         run: |
           set -euo pipefail
