@@ -45,7 +45,7 @@ permissions:
 
 concurrency:
   group: v37-qualification-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   qualify:
