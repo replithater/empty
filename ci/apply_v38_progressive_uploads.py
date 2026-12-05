@@ -940,10 +940,11 @@ snapshot_builder = replace_once(
     """if (state != lastTintState) {
 							lastTintState = state;
 							lastTintSources = blockColors.getTintSources(state);
-							}
-							List<BlockTintSource> sources = lastTintSources;""",
+						}
+						List<BlockTintSource> sources = lastTintSources;""",
     "reuse tint-source list for consecutive identical block states",
 )
+snapshot_builder = snapshot_builder.replace("int nb = cell >> 1;", "")
 snapshot_builder = replace_once(
     snapshot_builder,
     """\t\t\tArrays.fill(this.blockLight, (byte) 0);
