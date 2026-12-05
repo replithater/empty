@@ -2228,6 +2228,41 @@ public final class ProgressiveUploadTest {
       check(cancellationCapCallbacks.isEmpty(),
          "cancelled burst entries never invoke allocation callbacks");
 
+      // Zero-byte meshes consume CPU queue visits but no GPU copy slots. The real
+      // allocator must therefore stop after its 16-entry scan limit per turn.
+      StagingBuffer emptyMeshStaging = new StagingBuffer();
+      UberGpuBuffer<String> emptyMeshArena =
+         new UberGpuBuffer<>("empty-mesh-scan-cap", 1, 16 * 1024 * 1024, 1, emptyMeshStaging);
+      List<String> emptyMeshCallbacks = new ArrayList<>();
+      final int emptyMeshCount = 260;
+      for (int i = 0; i < emptyMeshCount; ++i) {
+         check(emptyMeshArena.addAllocation("empty-mesh-" + i, emptyMeshCallbacks::add, bytes(0)),
+            "stage zero-byte scan-cap mesh " + i);
+      }
+      for (int turn = 1; turn <= 3; ++turn) {
+         try (StagingBuffer.Uploader uploader = emptyMeshStaging.startUploading()) {
+            emptyMeshArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 4);
+         }
+         int expectedProcessed = turn * 16;
+         check(emptyMeshArena.eaglerStagedAllocationCount() == emptyMeshCount - expectedProcessed,
+            "zero-byte queue scan turn " + turn + " visits exactly 16 entries");
+         check(emptyMeshCallbacks.size() == expectedProcessed,
+            "zero-byte queue scan turn " + turn + " completes exactly 16 callbacks");
+         check(emptyMeshStaging.liveHandles() == emptyMeshCount - expectedProcessed,
+            "zero-byte queue scan turn " + turn + " closes exactly 16 handles");
+      }
+      for (int turn = 4; turn <= 17; ++turn) {
+         try (StagingBuffer.Uploader uploader = emptyMeshStaging.startUploading()) {
+            emptyMeshArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 4);
+         }
+      }
+      check(emptyMeshArena.eaglerStagedAllocationCount() == 0,
+         "bounded zero-byte queue turns eventually drain all entries");
+      check(emptyMeshCallbacks.size() == emptyMeshCount,
+         "each zero-byte staged mesh completes exactly once");
+      check(emptyMeshStaging.liveHandles() == 0,
+         "all zero-byte staging handles release after bounded cleanup");
+
       // A failed GPU copy must requeue its staged mesh instead of orphaning it.
       StagingBuffer failureStaging = new StagingBuffer();
       UberGpuBuffer<String> failureArena =
@@ -2568,6 +2603,7 @@ assert "catch (RuntimeException | Error failure)" in uber, "failed uploads must 
 assert "simulated staging-copy failure" in (root / "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text(), "upload exception recovery regression is missing"
 assert "cancelled entry behind blocked uploads is reclaimed without GPU budget" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "budget-free cancellation regression is missing"
 assert "cancellation turn " in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "large cancellation batches must be tested against actual UberGpuBuffer"
+assert "zero-byte queue scan turn " in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "actual UberGpuBuffer queue scans must be bounded even for no-copy mesh cleanup"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
