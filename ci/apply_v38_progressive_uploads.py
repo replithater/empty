@@ -1415,11 +1415,26 @@ snapshot_builder = replace_once(
 		int lastPaletteId = 0;
 		int lastPaletteIndex = -1;
 		boolean lastPaletteStateIsAir = true;
+		BlockState lastBlockEntityState = null;
+		boolean lastBlockEntityStateHasBlockEntity = false;
 		BlockState lastTintState = null;
 		List<BlockTintSource> lastTintSources = java.util.Collections.emptyList();
 		int cell = 0;""",
     "create one-entry tint-source identity cache",
 )
+# V38-AC: block-entity capability is immutable per BlockState identity.
+# Resolve it lazily, and only when that identity is encountered in the center cube.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "if (state.hasBlockEntity()) {",
+    """if (state != lastBlockEntityState) {
+							lastBlockEntityState = state;
+							lastBlockEntityStateHasBlockEntity = state.hasBlockEntity();
+						}
+							if (lastBlockEntityStateHasBlockEntity) {""",
+    "cache block-entity capability for center identity runs",
+)
+
 snapshot_builder = replace_once(
     snapshot_builder,
     "List<BlockTintSource> sources = blockColors.getTintSources(state);",
@@ -2145,6 +2160,10 @@ assert "int pi = paletteMap.get(id);" not in snapshot_scan, "per-cell palette ma
 assert "if (!lastPaletteStateIsAir && x > 0" in snapshot_scan, "center cell predicate must use cached air-state flag"
 assert snapshot_scan.count("lastPaletteStateIsAir = state.isAir();") == 1, "air-state lookup must occur only in the palette identity-change branch"
 assert "if (!state.isAir()" not in snapshot_scan, "per-cell isAir predicate remains in snapshot loop"
+assert "BlockState lastBlockEntityState = null;" in snapshot_builder, "snapshot builder must initialize block-entity identity cache"
+assert "lastBlockEntityStateHasBlockEntity = state.hasBlockEntity();" in snapshot_scan, "block-entity capability must refresh on interior identity changes"
+assert snapshot_scan.count("lastBlockEntityStateHasBlockEntity = state.hasBlockEntity();") == 1, "block-entity capability lookup must have one identity-run cache site"
+assert "if (state.hasBlockEntity())" not in snapshot_scan, "per-cell block-entity capability lookup remains"
 assert "int id = Block.getId(state);" not in snapshot_builder, "per-cell global block ID lookup remains"
 assert "BlockState lastTintState = null;" in snapshot_builder, "snapshot builder must initialize its tint-state identity cache"
 assert "if (state != lastTintState)" in snapshot_builder, "tint source cache must key by block-state identity"
@@ -2185,6 +2204,7 @@ print("V38 per-state tint metadata cache applied; resolver rows and offsets are 
 print("V38-Z SectionSnapshotBuilder caches Block.getId across contiguous identical BlockState identities.")
 print("V38-AA SectionSnapshotBuilder caches isAir alongside Block.getId across contiguous identical BlockState identities.")
 print("V38-AB SectionSnapshotBuilder caches palette indices alongside Block IDs and air flags across contiguous identical BlockState identities.")
+print("V38-AC SectionSnapshotBuilder caches block-entity capability for consecutive interior BlockState identity runs.")
 print("V38-H consecutive block-state tint-source cache applied.")
 print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
