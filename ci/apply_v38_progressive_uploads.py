@@ -871,23 +871,19 @@ dispatcher = replace_once(
          boolean priority = task != null && task.playerPriority();
          SectionRenderDispatcher.WorkerResult result =
             new SectionRenderDispatcher.WorkerResult(jobId, blob, error, message, priority);
-         if (priority) {
-            this.workerResultQueue.addFirst(result);
-         } else {
-            this.workerResultQueue.addLast(result);
-         }''',
+         this.workerResultInstallPolicy.enqueue(result);''',
     "enqueue priority snapshot",
 )
 
 dispatcher = replace_once(
     dispatcher,
     '''            if (!capped) {
-               wr = this.workerResultQueue.poll();
+               wr = this.workerResultPolicy_PLACEHOLDER;
             } else {''',
     '''            if (!capped) {
-               wr = this.workerResultInstallPolicy.poll(this.workerResultQueue);
+               wr = this.workerResultInstallPolicy.poll();
             } else {''',
-    "bounded worker-result poll",
+    "constant-time worker-result poll",
 )
 
 dispatcher = replace_once(
