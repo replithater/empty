@@ -1011,7 +1011,7 @@ mesh_job_codec = replace_once(
 count_loop_pattern = re.compile(
     r"(?m)^(?P<indent>\t*)for \(int i = 0; i < (?P<bound>[^;\n]+); \+\+i\) \{\n"
     r"(?P=indent)\t+(?:tintCount|tintCounts\[r\]) \+= Integer\.bitCount\(s\.tintMask\[r\]\[i\] & 0xFF\);\n"
-    r"(?P=indent)\t+\}$"
+    r"(?P=indent)\}$"
 )
 count_loop_matches = list(count_loop_pattern.finditer(mesh_job_codec))
 if len(count_loop_matches) != 1:
