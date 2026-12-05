@@ -8,6 +8,13 @@ final String googleMavenCentralMirrorUrl =
     "https://maven-central.storage-download.googleapis.com/maven2/"
 
 def prioritizeGoogleMirror = { repositories, String scope ->
+    // Adding an explicit repository disables Gradle's implicit Plugin Portal default.
+    // Restore it after the mirror so settings plugin markers still resolve.
+    if (scope == "pluginManagement"
+            && repositories.findByName("Gradle Central Plugin Repository") == null) {
+        repositories.gradlePluginPortal()
+    }
+
     def mirror = repositories.findByName("GoogleMavenCentralMirror")
     if (mirror == null) {
         mirror = repositories.maven {
