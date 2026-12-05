@@ -932,9 +932,11 @@ mesh_job_codec = replace_once(
 mesh_job_codec = replace_once(
     mesh_job_codec,
     "\t\t\tbuf.putShort((short) tintCounts[r]);",
-    "\t\t\tint tintCount = r == 0 ? tintCount0 : r == 1 ? tintCount1 : r == 2 ? tintCount2 : tintCount3;\n\t\t\tbuf.putShort((short) tintCount);",
+    "\t\t\tint rowTintCount = r == 0 ? tintCount0 : r == 1 ? tintCount1 : r == 2 ? tintCount2 : tintCount3;\n\t\t\tbuf.putShort((short) rowTintCount);",
     "write scalar tint count into row header",
 )
+if "tintCounts[" in mesh_job_codec:
+    raise SystemExit("legacy tintCounts array reference remains after scalar conversion")
 write(mesh_job_codec_rel, mesh_job_codec)
 
 # Compile/run exact short/int index sequence tests for both native and ByteBuffer writers.
@@ -1711,6 +1713,8 @@ assert "int tintCount0 = 0;" in mesh_job_codec and "int tintCount3 = 0;" in mesh
 assert "Integer.bitCount(s.tintMask[r][i] & 0xFF)" in mesh_job_codec, "tint mask validation must remain enabled"
 assert "s.sparseTintValues[r].length != tintCount" in mesh_job_codec, "sparse tint value count must still match the mask"
 assert "(tintCount0 + tintCount1 + tintCount2 + tintCount3) << 2" in mesh_job_codec, "exact job byte allocation must include every tint row"
+assert "tintCounts[" not in mesh_job_codec, "legacy tint-count array reference remains after scalar conversion"
+assert "rowTintCount" in mesh_job_codec and "buf.putShort((short) rowTintCount)" in mesh_job_codec, "row header must be written from the scalar count"
 assert "TINT_RESOLVER_COUNT = 4" in section_snapshot, "scalar tint-count storage requires exactly four resolver rows"
 assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
 coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
