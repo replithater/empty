@@ -1301,6 +1301,34 @@ snapshot_builder = replace_once(
 \t\t\t\t\tint blockZ = volOriginZ + z;""",
     "hoist world X and Y coordinates to their invariant loop levels",
 )
+
+# V38-Q: setting an already-set tint mask bit is idempotent. Avoid a separate
+# read/branch before the byte OR in the active per-cell snapshot tint loop.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\t\tif ((mask[byteIndex] & bit) == 0) {
+\t\t\t\tmask[byteIndex] |= (byte) bit;
+\t\t\t}""",
+    """\t\t\tmask[byteIndex] |= (byte) bit;""",
+    "remove redundant conditional around idempotent tint bit write",
+)
+
+# Compile/run the exact tint-mask idempotence equivalence test.
+tint_mask_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskIdempotenceTest.java"
+tint_mask_test = (engine_source_dir / "TintMaskIdempotenceTest.java").read_text()
+write(tint_mask_test_rel, tint_mask_test)
+with tempfile.TemporaryDirectory(prefix="tint-mask-idempotence-") as temp_dir:
+    tint_mask_test_path = ROOT / tint_mask_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(tint_mask_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir,
+         "net.lax1dude.eaglercraft.v1_8.mesh.TintMaskIdempotenceTest"],
+        check=True,
+    )
+
 write(snapshot_builder_rel, snapshot_builder)
 
 # Compile/run tint-source list identity and resolver/offset metadata cache regressions.
@@ -1772,6 +1800,8 @@ assert coverage_check < job_encode, "table coverage must be established before a
 assert "jobBytes = MeshJobCodec.encode(snapshot);" not in dispatcher, "unconditional snapshot serialization remains on inline fallback path"
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
+assert "mask[byteIndex] |= (byte) bit;" in snapshot_builder, "tint mask must use idempotent unconditional bit OR"
+assert "if ((mask[byteIndex] & bit) == 0)" not in snapshot_builder, "redundant tint mask bit test remains"
 x_loop = snapshot_builder.index("for (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x)")
 x_value = snapshot_builder.index("int blockX = volOriginX + x;", x_loop)
 y_loop = snapshot_builder.index("for (int y = 0; y < SectionSnapshot.VOLUME_DIM; ++y)", x_loop)
@@ -1846,4 +1876,5 @@ print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
 print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
+print("V38-Q tint mask uses unconditional idempotent byte OR without a per-cell branch.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
