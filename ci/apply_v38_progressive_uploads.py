@@ -2933,7 +2933,7 @@ assert "int fullBytes = tintCellCount >>> 3;" in tint_writer and "int tailBits =
 assert "if (cell < tintCellCount)" not in tint_writer, "per-set-bit tint cell bounds branch remains"
 assert "sparse ? row[next++] : row[cell]" not in tint_writer, "per-set-bit sparse/dense mode branch remains"
 decode_tints_start = mesh_job_codec.index("TintMaskValueRow[] tintValueRows = new TintMaskValueRow[SectionSnapshot.TINT_RESOLVER_COUNT];")
-decode_tints_end = mesh_job_codec.index("s.tintMask = tintMask;", decode_tints_start)
+decode_tints_end = mesh_job_codec.index("s.tints = null;", decode_tints_start) + len("s.tints = null;")
 decode_tints_section = mesh_job_codec[decode_tints_start:decode_tints_end]
 assert "TintMaskValueRow.readPresentValues(buf, mask, valueCount, SectionSnapshot.TINT_CELLS)" in decode_tints_section, "job decoder must construct a compact/dense tint row view from each mask and active value count"
 assert "tintValueRows[r] = row;" in decode_tints_section, "decoded tint row views must be stored in resolver order"
