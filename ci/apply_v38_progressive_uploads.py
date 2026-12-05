@@ -3043,10 +3043,10 @@ assert "blockEntityPositionsTransferred" in dispatcher and "if (!blockEntityPosi
 assert "BlockEntityPositionBufferPool.release(blockEntityPositions);" in dispatcher, "untransferred candidate buffers must return to the pool on fallback/error"
 assert dispatcher.index("this.workerBlockEntityPositions = blockEntityPositions;") < dispatcher.index("SectionRenderDispatcher.this.workerInFlight.put(jobId, this);"), "CompileTask must publish leased inputs before worker completion can be routed"
 assert "this.workerBlockEntityPositionCount = 0;" in dispatcher, "candidate active count must be cleared on every task cleanup"
-assert "finally" in candidate_method and "this.releaseWorkerBlockEntityPositions();" in candidate_method, "candidate buffer must be returned even when block-entity lookup fails"
 candidate_start = dispatcher.index("private List<BlockEntity> collectBlockEntities()")
 candidate_end = dispatcher.index("void releaseWorkerBlockEntityPositions()", candidate_start)
 candidate_method = dispatcher[candidate_start:candidate_end]
+assert "finally" in candidate_method and "this.releaseWorkerBlockEntityPositions();" in candidate_method, "candidate buffer must be returned even when block-entity lookup fails"
 assert "int candidateCount = this.workerBlockEntityPositionCount;" in candidate_method, "worker result must read the active candidate prefix"
 assert "for (int i = 0; i < candidateCount; ++i)" in candidate_method, "candidate collection must iterate only active positions"
 assert "candidates.length" not in candidate_method, "candidate collection must not treat spare capacity as valid positions"
