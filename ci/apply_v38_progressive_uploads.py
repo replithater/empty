@@ -904,30 +904,33 @@ write(block_lighter_cache_rel, block_lighter_cache_source)
 
 block_lighter_rel = "game/src/main/java/net/minecraft/client/renderer/block/BlockModelLighter.java"
 block_lighter = read(block_lighter_rel)
-block_lighter, packed_light_fields_removed = re.subn(
-    r"(?ms)^[ \t]*private final Long2IntLinkedOpenHashMap colorCache = Util\.make\(\(\) -> \{.*?(?=^[ \t]*public void enable\(\))",
-    """       private final BlockModelLighterPositionCache positionCache = new BlockModelLighterPositionCache();
-       private final LightCoordsUtil.BrightnessGetter cachedBrightnessGetter = (level, pos) -> {
-          long key = pos.asLong();
-          int cached = this.positionCache.getPackedBrightness(key);
-          if (cached != BlockModelLighterPositionCache.MISSING_PACKED_BRIGHTNESS) {
-             return cached;
-          }
+cache_fields_start = block_lighter.index("private final Long2IntLinkedOpenHashMap colorCache = Util.make")
+cache_enable_start = block_lighter.index("public void enable()", cache_fields_start)
+cache_fields_line_start = block_lighter.rfind("\n", 0, cache_fields_start) + 1
+cache_enable_line_start = block_lighter.rfind("\n", 0, cache_enable_start) + 1
+cache_indentation = block_lighter[cache_fields_line_start:cache_fields_start]
+new_cache_fields = """private final BlockModelLighterPositionCache positionCache = new BlockModelLighterPositionCache();
+private final LightCoordsUtil.BrightnessGetter cachedBrightnessGetter = (level, pos) -> {
+   long key = pos.asLong();
+   int cached = this.positionCache.getPackedBrightness(key);
+   if (cached != BlockModelLighterPositionCache.MISSING_PACKED_BRIGHTNESS) {
+      return cached;
+   }
 
-          int value = LightCoordsUtil.BrightnessGetter.DEFAULT.packedBrightness(level, pos);
-          this.positionCache.putPackedBrightness(key, value);
-          return value;
-       };
-
-""",
-    block_lighter,
-    count=1,
+   int value = LightCoordsUtil.BrightnessGetter.DEFAULT.packedBrightness(level, pos);
+   this.positionCache.putPackedBrightness(key, value);
+   return value;
+};"""
+new_cache_fields = "\n".join(
+    cache_indentation + line if line else ""
+    for line in new_cache_fields.splitlines()
 )
-if packed_light_fields_removed != 1:
-    raise SystemExit(
-        "expected one linked light-cache field block before Cache.enable(), found "
-        + str(packed_light_fields_removed)
-    )
+block_lighter = (
+    block_lighter[:cache_fields_line_start]
+    + new_cache_fields + "\n\n"
+    + block_lighter[cache_enable_line_start:]
+)
+
 def replace_java_method(source, signature, method_body, label):
     if source.count(signature) != 1:
         raise SystemExit("expected one " + label + " signature, found " + str(source.count(signature)))
