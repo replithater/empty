@@ -1183,13 +1183,14 @@ snapshot_builder = snapshot_builder.replace("import net.minecraft.world.level.ma
 snapshot_builder = replace_once(
     snapshot_builder,
     "s.sparseTintValues = this.sparseTints;",
-    "s.sparseTintValues = this.sparseTints;\\n\\t\\ts.sparseTintValueCounts = this.sparseTintValueCounts;",
+    "s.sparseTintValues = this.sparseTints;\n\t\ts.sparseTintValueCounts = this.sparseTintValueCounts;",
     "bind active sparse tint counts to snapshot",
 )
 snapshot_builder = replace_once(
     snapshot_builder,
-    """\\t\\tsnapshot.blockEntityPositions = null;
-\\t\\tArrays.fill(scratch.sparseTints, null);""",
+    """\t\tsnapshot.blockEntityPositions = null;
+\t\tsnapshot.sparseTintValues = null;
+\t\tsnapshot.sparseTintValueCounts = null;""",
     """\\t\\tsnapshot.blockEntityPositions = null;
 \\t\\tsnapshot.sparseTintValues = null;
 \\t\\tsnapshot.sparseTintValueCounts = null;""",
