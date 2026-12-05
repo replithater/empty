@@ -1703,31 +1703,33 @@ snapshot_builder = replace_once(
     "if (TintMaskCounter.mark(tintMask[row], tintCell)) {\n\t\t\t\t\t\t\t\t\t\t++scratch.tintCounts[row];\n\t\t\t\t\t\t\t\t\t}",
     "count a tint cell only when its mask bit transitions from zero to one",
 )
-snapshot_builder = replaceOnce(
+snapshot_builder = replace_once(
     snapshot_builder,
     "\tprivate static void markTintCell(final byte[] mask, final int cell) {\n\t\tint byteIndex = cell >> 3;\n\t\tint bit = 1 << (cell & 7);\n\t\tmask[byteIndex] |= (byte) bit;\n\t}\n",
     "",
     "remove obsolete unconditional mask marker",
 )
-snapshot_builder = replaceOnce(
+snapshot_builder = replace_once(
     snapshot_builder,
     "captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor)",
     "captureTintValues(tintMask[r], scratch.tintCounts[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor)",
     "pass counted tint population into capture",
 )
-snapshot_builder = replaceOnce(
+snapshot_builder = replace_once(
     snapshot_builder,
     "static int[] captureTintValues(final byte[] mask, final BlockAndTintGetter region,",
     "static int[] captureTintValues(final byte[] mask, final int count, final BlockAndTintGetter region,",
     "accept pre-counted tint population",
 )
-snapshot_builder = replaceRegexOnce(
-    snapshot_builder,
+snapshot_builder, tint_recount_removed = re.subn(
     r"\t\tint count = 0;\n\t\tfor \(int i = 0; i < mask\.length; \+\+i\) \{\n\t\t\tcount \+= Integer\.bitCount\(mask\[i\] & 0xFF\);\n\t\t\}\n",
-    () => "",
-    "remove per-resolver mask recount loop",
+    "",
+    snapshot_builder,
+    count=1,
 )
-snapshot_builder = replaceOnce(
+if tint_recount_removed != 1:
+    raise SystemExit(f"expected one post-scan tint-mask recount to remove, found {tint_recount_removed}")
+snapshot_builder = replace_once(
     snapshot_builder,
     "\t\treturn row;",
     "\t\tif (next != count) {\n\t\t\tthrow new IllegalStateException(\"tint mask population changed during capture: expected \" + count + \", wrote \" + next);\n\t\t}\n\t\treturn row;",
