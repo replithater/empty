@@ -7,6 +7,7 @@ import java.util.Arrays;
 public final class TintMaskValueWriterTest {
    private static final int CELLS = 18 * 18 * 18;
    private static final int MASK_BYTES = (CELLS + 7) >>> 3;
+   private static final int PARTIAL_CELLS = CELLS - 2;
 
    private static void check(boolean condition, String message) {
       if (!condition) throw new AssertionError(message);
@@ -16,12 +17,19 @@ public final class TintMaskValueWriterTest {
       mask[cell >>> 3] |= (byte)(1 << (cell & 7));
    }
 
-   private static byte[] legacyOutput(byte[] mask, int[] row, boolean sparse) {
+   private static int validCount(byte[] mask, int tintCellCount) {
       int count = 0;
-      for (byte b : mask) count += Integer.bitCount(b & 0xFF);
+      for (int cell = 0; cell < tintCellCount; ++cell) {
+         if ((mask[cell >>> 3] & (1 << (cell & 7))) != 0) ++count;
+      }
+      return count;
+   }
+
+   private static byte[] legacyOutput(byte[] mask, int[] row, boolean sparse, int tintCellCount) {
+      int count = validCount(mask, tintCellCount);
       ByteBuffer out = ByteBuffer.allocate(count * 4).order(ByteOrder.LITTLE_ENDIAN);
       int next = 0;
-      for (int cell = 0; cell < CELLS; ++cell) {
+      for (int cell = 0; cell < tintCellCount; ++cell) {
          if ((mask[cell >>> 3] & (1 << (cell & 7))) != 0) {
             out.putInt(sparse ? row[next++] : row[cell]);
          }
@@ -29,39 +37,37 @@ public final class TintMaskValueWriterTest {
       return out.array();
    }
 
-   private static byte[] optimizedOutput(byte[] mask, int[] row, boolean sparse) {
-      int count = 0;
-      for (byte b : mask) count += Integer.bitCount(b & 0xFF);
+   private static byte[] optimizedOutput(byte[] mask, int[] row, boolean sparse, int tintCellCount) {
+      int count = validCount(mask, tintCellCount);
       ByteBuffer out = ByteBuffer.allocate(count * 4).order(ByteOrder.LITTLE_ENDIAN);
-      TintMaskValueWriter.writePresentValues(out, mask, row, sparse, CELLS);
-      check(out.position() == count * 4, "optimized writer must emit exactly one int per present bit");
+      TintMaskValueWriter.writePresentValues(out, mask, row, sparse, tintCellCount);
+      check(out.position() == count * 4, "optimized writer emits exactly one int per valid set bit");
       return out.array();
    }
 
-   private static void compare(byte[] mask, int pass) {
-      int count = 0;
-      for (byte b : mask) count += Integer.bitCount(b & 0xFF);
+   private static void compare(byte[] mask, int tintCellCount, int pass) {
+      int count = validCount(mask, tintCellCount);
       int[] sparseValues = new int[count];
-      int[] denseValues = new int[CELLS];
+      int[] denseValues = new int[tintCellCount];
       int sparseIndex = 0;
-      for (int cell = 0; cell < CELLS; ++cell) {
+      for (int cell = 0; cell < tintCellCount; ++cell) {
          int value = (cell * 0x45D9F3B + pass * 0x9E3779B9) ^ 0x5A17C3;
          denseValues[cell] = value;
          if ((mask[cell >>> 3] & (1 << (cell & 7))) != 0) {
             sparseValues[sparseIndex++] = value;
          }
       }
-      check(Arrays.equals(legacyOutput(mask, sparseValues, true),
-            optimizedOutput(mask, sparseValues, true)),
+      check(Arrays.equals(legacyOutput(mask, sparseValues, true, tintCellCount),
+            optimizedOutput(mask, sparseValues, true, tintCellCount)),
          "sparse row byte order mismatch on pattern " + pass);
-      check(Arrays.equals(legacyOutput(mask, denseValues, false),
-            optimizedOutput(mask, denseValues, false)),
+      check(Arrays.equals(legacyOutput(mask, denseValues, false, tintCellCount),
+            optimizedOutput(mask, denseValues, false, tintCellCount)),
          "dense row byte order mismatch on pattern " + pass);
    }
 
    public static void main(String[] args) {
       byte[] empty = new byte[MASK_BYTES];
-      compare(empty, 0);
+      compare(empty, CELLS, 0);
 
       byte[] single = new byte[MASK_BYTES];
       set(single, 0);
@@ -70,12 +76,12 @@ public final class TintMaskValueWriterTest {
       set(single, 323);
       set(single, 324);
       set(single, CELLS - 1);
-      compare(single, 1);
+      compare(single, CELLS, 1);
 
       byte[] sparse = new byte[MASK_BYTES];
       for (int cell = 0; cell < CELLS; cell += 37) set(sparse, cell);
       for (int cell = 13; cell < CELLS; cell += 113) set(sparse, cell);
-      compare(sparse, 2);
+      compare(sparse, CELLS, 2);
 
       byte[] mixed = new byte[MASK_BYTES];
       int state = 0x1234567;
@@ -83,13 +89,21 @@ public final class TintMaskValueWriterTest {
          state = state * 1664525 + 1013904223;
          if ((state & 7) < 3) set(mixed, (state & 0x7FFFFFFF) % CELLS);
       }
-      compare(mixed, 3);
+      compare(mixed, CELLS, 3);
 
       byte[] dense = new byte[MASK_BYTES];
       Arrays.fill(dense, (byte)0xFF);
-      compare(dense, 4);
+      compare(dense, CELLS, 4);
+
+      // Partial byte tail: set valid tail bits and deliberately set two invalid padding bits.
+      byte[] partial = new byte[(PARTIAL_CELLS + 7) >>> 3];
+      for (int cell = 0; cell < PARTIAL_CELLS; cell += 29) set(partial, cell);
+      set(partial, PARTIAL_CELLS - 1);
+      set(partial, PARTIAL_CELLS);
+      set(partial, PARTIAL_CELLS + 1);
+      compare(partial, PARTIAL_CELLS, 5);
 
       System.out.println("TintMaskValueWriterTest PASS cells=" + CELLS
-         + " patterns=5 sparseAndDense=true");
+         + " patterns=6 sparseAndDense=true partialTail=true");
    }
 }
