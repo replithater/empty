@@ -2641,7 +2641,6 @@ assert "workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE" in section_co
 assert "workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE" in section_compiler, "worker palette cursor must advance one Y row per middle loop"
 assert "workerPaletteCell += CenterPaletteCellCursor.X_STRIDE" in section_compiler, "worker palette cursor must advance one X column per inner loop"
 assert "FIRST_CENTER_CELL_INDEX" in center_palette_cursor and "X_STRIDE" in center_palette_cursor and "Y_STRIDE" in center_palette_cursor, "center palette cursor constants are incomplete"
-assert "getCenterPaletteIndexAtCell" in center_palette_cursor or "CenterPaletteCellCursorTest" in center_palette_cursor, "center palette cursor source is missing"
 assert "isPrecheckedFluidlessCenterPosition" in worker_fluid_policy, "world-coordinate fluid predicate helper was not overlaid"
 fluid_lookup_start = worker_region.index("public FluidState getFluidState(final BlockPos pos) {")
 fluid_lookup_end = worker_region.index("\n\t}", fluid_lookup_start)
@@ -2984,6 +2983,7 @@ print("V38-K translucent quad indices now use allocation-free primitive writers.
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-AV WorkerRenderSectionRegion bypasses palette fluid lookups for the prechecked center section and preserves neighbor fallback.")
 print("V38-AW WorkerRenderSectionRegion checks cached world-coordinate center bounds before neighbor-cell indexing.")
+print("V38-AX SectionCompiler advances center-palette volume-cell offsets by precomputed X/Y/Z strides.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
