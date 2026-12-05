@@ -15,6 +15,7 @@ on:
       - "engine/reuse-snapshot-zero-scratch"
       - "engine/cache-repeated-tint-state"
       - "engine/incremental-tint-cell-coordinates"
+      - "engine/avoid-encoding-inline-fallback-jobs"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -79,6 +80,7 @@ jobs:
           grep -Fq "V38 per-state tint metadata cache applied" engine-results/v38-overlay.log
           grep -Fq "TintCellCursorTest PASS cells=5832 denseAndSparse=true" engine-results/v38-overlay.log
           grep -Fq "V38 incremental tint-cell coordinate cursor applied" engine-results/v38-overlay.log
+          grep -Fq "V38 model-table coverage gate moved ahead of job serialization" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
