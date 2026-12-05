@@ -21,6 +21,7 @@ on:
       - "engine/reuse-sparse-tint-row-capacity"
       - "engine/reuse-snapshot-palette-storage-v2"
       - "engine/reuse-worker-block-entity-position-arrays"
+      - "engine/bucketed-block-entity-position-pool"
       - "engine/cache-repeated-tint-state"
       - "engine/incremental-tint-cell-coordinates"
       - "engine/avoid-encoding-inline-fallback-jobs"
