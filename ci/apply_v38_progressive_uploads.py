@@ -1007,6 +1007,15 @@ snapshot_builder = replace_once(
 )
 snapshot_builder = replace_once(
     snapshot_builder,
+    """SectionSnapshot.TINT_MASK_BYTES * SectionSnapshot.TINT_RESOLVER_COUNT
+\t\t\t\t+ SectionSnapshot.BIOME_QUART_CELLS * Integer.BYTES""",
+    """SectionSnapshot.TINT_MASK_BYTES * SectionSnapshot.TINT_RESOLVER_COUNT
+\t\t\t\t+ SectionSnapshot.TINT_RESOLVER_COUNT * Integer.BYTES
+\t\t\t\t+ SectionSnapshot.BIOME_QUART_CELLS * Integer.BYTES""",
+    "account for active sparse tint counts in fixed scratch bytes",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
     """\t\ts.sparseTintValues = this.sparseTints;""",
     """\t\ts.sparseTintValues = this.sparseTints;
 \t\ts.sparseTintValueCounts = this.sparseTintValueCounts;""",
@@ -1114,6 +1123,16 @@ write(worker_region_rel, worker_region)
 # per-result arrays just to carry MeshData and ByteBuffer references between passes.
 result_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java"
 result_codec = read(result_codec_rel)
+result_codec = replace_once(
+    result_codec,
+    """\t\tint[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];""",
+    """\t\tif (sparseTints && s.sparseTintValueCounts != null
+\t\t\t\t&& s.sparseTintValueCounts.length != SectionSnapshot.TINT_RESOLVER_COUNT) {
+\t\t\tthrow new IllegalArgumentException("sparseTintValueCounts must be " + SectionSnapshot.TINT_RESOLVER_COUNT + " rows");
+\t\t}
+\t\tint[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];""",
+    "validate sparse tint active-count array dimension",
+)
 result_codec = replace_once(
     result_codec,
     """\t\t\tif (s.sparseTintValues[r] == null || s.sparseTintValues[r].length != tintCounts[r]) {
