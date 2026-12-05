@@ -992,6 +992,7 @@ write(mesh_result_codec_rel, mesh_result_codec)
 # V38-O: the codec has exactly four tint resolver rows; hold their bit counts in
 # primitive locals rather than allocating a four-element int[] for every worker job.
 mesh_job_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java"
+mesh_job_codec = read(mesh_job_codec_rel)
 mesh_job_codec = replace_once(
     mesh_job_codec,
     """\t\tif (sparseTints) {
@@ -1010,7 +1011,6 @@ mesh_job_codec = replace_once(
 \t\t} else if (s.tints == null || s.tints.length != SectionSnapshot.TINT_RESOLVER_COUNT) {""",
     "validate sparse tint active-count array dimensions",
 )
-mesh_job_codec = read(mesh_job_codec_rel)
 mesh_job_codec = replace_once(
     mesh_job_codec,
     "\t\tint[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];",
