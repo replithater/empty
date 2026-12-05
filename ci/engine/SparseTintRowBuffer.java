@@ -14,6 +14,9 @@ public final class SparseTintRowBuffer {
         if (required < 0 || required > MAX_CELLS) {
             throw new IllegalArgumentException("sparse tint row count is outside the tint volume");
         }
+        if (required == 0 && existing == null) {
+            return new int[0];
+        }
         if (existing != null && existing.length >= required) {
             return existing;
         }
