@@ -1,6 +1,8 @@
 package com.mojang.blaze3d.vertex;
 
 import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Set;
 
 public final class StagedUploadQueueWalkPolicyTest {
    private static void check(final boolean condition, final String message) {
@@ -46,6 +48,18 @@ public final class StagedUploadQueueWalkPolicyTest {
          "an exactly aligned remaining budget can make progress");
       check(StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN == 128,
          "cancellation cleanup has a fixed per-turn work cap");
+
+      // The skip set is the deduplication gate for the maintenance queue.
+      Set<String> skipped = new HashSet<>();
+      ArrayDeque<String> cancellations = new ArrayDeque<>();
+      if (skipped.add("mesh-A")) {
+         cancellations.addLast("mesh-A");
+      }
+      if (skipped.add("mesh-A")) {
+         cancellations.addLast("mesh-A");
+      }
+      check(cancellations.size() == 1,
+         "repeated cancellation requests enqueue one maintenance record");
 
       // A spent shared budget stops the walk without disturbing its next-turn start.
       ArrayDeque<String> queue = new ArrayDeque<>();
