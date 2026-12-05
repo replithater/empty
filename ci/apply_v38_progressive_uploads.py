@@ -2867,7 +2867,10 @@ assert "colorCache" not in block_lighter and "brightnessCache" not in block_ligh
 assert "removeFirstInt()" not in block_lighter and "removeFirstFloat()" not in block_lighter, "linked light cache FIFO eviction calls must be removed"
 assert "VALUES_PER_KIND = 100" in block_lighter_cache and "TABLE_CAPACITY = 512" in block_lighter_cache, "unified table must preserve 100-entry per-kind FIFO bounds"
 assert "packedOrder" in block_lighter_cache and "shadeOrder" in block_lighter_cache, "packed and shade FIFO eviction windows must remain independent"
-assert "BlockModelLighterPositionCacheTest PASS operations=250000 independentFifo=true unifiedKeys=true collisions=true tombstones=true clear=true" in (root / "tools/v37-gpu-upload-budget-tests/BlockModelLighterPositionCacheTest.java").read_text(), "unified cache differential regression must remain present"
+block_lighter_cache_test = (root / "tools/v37-gpu-upload-budget-tests/BlockModelLighterPositionCacheTest.java").read_text()
+assert "operations == 250_000" in block_lighter_cache_test, "unified cache differential regression must retain 250,000 operations"
+assert "new LinkedHashMap" in block_lighter_cache_test and "putReference(packed" in block_lighter_cache_test and "putReference(shade" in block_lighter_cache_test, "unified cache must be compared against two independent FIFO reference maps"
+assert "independentFifo=true unifiedKeys=true collisions=true tombstones=true clear=true" in block_lighter_cache_test, "unified cache test must retain collision, tombstone and reset coverage"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 print("V38-AX BlockModelLighter replaces two linked position maps with one unified 512-slot primitive table and preserves both 100-entry FIFO windows.")
 '''
