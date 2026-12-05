@@ -2064,6 +2064,24 @@ snapshot_builder = replace_once(
 
 write(snapshot_builder_rel, snapshot_builder)
 
+# Compile/run the bounded asynchronous block-entity candidate buffer pool regression.
+block_entity_buffer_test_rel = "tools/v37-gpu-upload-budget-tests/BlockEntityPositionBufferPoolTest.java"
+block_entity_buffer_test = (engine_source_dir / "BlockEntityPositionBufferPoolTest.java").read_text()
+write(block_entity_buffer_test_rel, block_entity_buffer_test)
+with tempfile.TemporaryDirectory(prefix="block-entity-position-pool-") as temp_dir:
+    block_entity_buffer_helper_path = ROOT / block_entity_buffer_pool_rel
+    block_entity_buffer_test_path = ROOT / block_entity_buffer_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(block_entity_buffer_helper_path), str(block_entity_buffer_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.lax1dude.eaglercraft.v1_8.mesh.BlockEntityPositionBufferPoolTest"],
+        check=True,
+    )
+print("V38-AS bounded worker-retained block-entity position buffer pool regression passed.")
+
 # Compile/run the exact production counter and exercise duplicate/random marks over all four rows.
 tint_counter_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskCounterTest.java"
 tint_counter_test = (engine_source_dir / "TintMaskCounterTest.java").read_text()
@@ -2939,6 +2957,21 @@ assert "this.stagedAllocationDeferredOrder.removeLast()" in uber, "deferred keys
 assert "catch (RuntimeException | Error failure)" in uber, "failed uploads must requeue their live staged records"
 assert "simulated staging-copy failure" in (root / "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text(), "upload exception recovery regression is missing"
 assert "cancelled entry behind blocked uploads is reclaimed without GPU budget" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "budget-free cancellation regression is missing"
+assert "public int blockEntityPositionCount;" in section_snapshot, "snapshot must carry the active block-entity position count"
+assert "BlockEntityPositionBufferPool.acquire(blockEntityPositionCount)" in snapshot_builder, "snapshot builder must acquire a bounded retained candidate buffer"
+assert "scratch.blockEntityPositions.elements()" in snapshot_builder and "System.arraycopy" in snapshot_builder, "snapshot builder must copy only the active candidate prefix into the lease"
+assert "scratch.blockEntityPositions.toLongArray()" not in snapshot_builder, "per-snapshot block-entity position array allocation remains"
+assert "s.blockEntityPositionCount = blockEntityPositionCount;" in snapshot_builder, "snapshot builder must publish the active candidate count"
+assert "snapshot.blockEntityPositionCount = 0;" in snapshot_builder, "snapshot release must clear the candidate count alias"
+assert "private int workerBlockEntityPositionCount;" in dispatcher, "CompileTask must retain the candidate active count"
+assert "blockEntityPositionCount = snapshot.blockEntityPositionCount;" in dispatcher, "dispatch must capture the active count before snapshot release"
+assert "blockEntityPositionsTransferred" in dispatcher and "if (!blockEntityPositionsTransferred)" in dispatcher, "dispatcher must release leases on every fallback or exception path"
+assert "BlockEntityPositionBufferPool.release(blockEntityPositions);" in dispatcher, "untransferred candidate leases must return to the pool"
+assert "for (int i = 0; i < candidateCount; ++i)" in dispatcher, "block-entity collection must ignore spare candidate capacity"
+assert "BlockEntityPositionBufferPool.release(candidates);" in dispatcher, "completed/cancelled CompileTasks must return candidate buffers"
+assert "this.releaseWorkerBlockEntityPositions();" in dispatcher, "retained input release and cancellation must share the idempotent pool return path"
+assert "MAX_POOL_ENTRIES = 64" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/BlockEntityPositionBufferPool.java").read_text(), "candidate buffer pool entry count must remain bounded"
+assert "MAX_RETAINED_CAPACITY = 256" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/BlockEntityPositionBufferPool.java").read_text(), "candidate buffer retained capacity must remain bounded"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
@@ -3108,4 +3141,5 @@ print("V38-T worker region caches tint resolver identity rows and resets the cac
 print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
 print("V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool.")
 print("V38-AR SectionSnapshotBuilder reuses its palette backing array and sends only the active ID prefix.")
+print("V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
