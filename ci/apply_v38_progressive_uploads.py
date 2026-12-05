@@ -1630,7 +1630,7 @@ be_condition = (
 )
 be_lines[call_start:call_end + 1] = [
     f'{ " " * (len(be_lines[call_start]) - len(be_lines[call_start].lstrip())) }'
-    f'{call_name}({be_condition}, "{be_message}")'
+    f'{call_name}("{be_message}", {be_condition})'
 ]
 v34_guard = "\n".join(be_lines) + "\n"
 write(v34_guard_rel, v34_guard)
