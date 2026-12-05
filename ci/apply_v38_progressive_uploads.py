@@ -952,6 +952,34 @@ if light_writer_changes != 1:
     raise SystemExit(f"expected one packed-light writer to replace, found {light_writer_changes}")
 write(snapshot_builder_rel, snapshot_builder)
 
+# V38-G: the center 16-cube lookup uses the same precomputed [-1] volume origins
+# that load() already calculated for arbitrary neighbor lookups.
+worker_region_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java"
+worker_region = read(worker_region_rel)
+worker_region = replace_once(
+    worker_region,
+    """\t\tint x = wx - (this.snap.sectionX << 4) + 1;
+\t\tint y = wy - (this.snap.sectionY << 4) + 1;
+\t\tint z = wz - (this.snap.sectionZ << 4) + 1;""",
+    """\t\tint x = wx - this.volOriginX;
+\t\tint y = wy - this.volOriginY;
+\t\tint z = wz - this.volOriginZ;""",
+    "reuse cached section volume origins in center palette lookup",
+)
+write(worker_region_rel, worker_region)
+
+# Compile/run the exact coordinate-equivalence regression.
+center_index_test_rel = "tools/v37-gpu-upload-budget-tests/SectionCenterIndexTest.java"
+center_index_test = (engine_source_dir / "SectionCenterIndexTest.java").read_text()
+write(center_index_test_rel, center_index_test)
+with tempfile.TemporaryDirectory(prefix="section-center-index-") as temp_dir:
+    center_index_test_path = ROOT / center_index_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(center_index_test_path)],
+        check=True,
+    )
+    subprocess.run(["java", "-cp", temp_dir, "SectionCenterIndexTest"], check=True)
+
 # Compile/run the exact packer deployed into the source handoff.
 packed_light_test_rel = "tools/v37-gpu-upload-budget-tests/PackedLightNibblesTest.java"
 packed_light_test = (engine_source_dir / "PackedLightNibblesTest.java").read_text()
@@ -1375,6 +1403,18 @@ assert "workerResultQueue" not in dispatcher, "legacy scanning result deque must
 assert "workerResultInstallPolicy.pollError()" in dispatcher, "over-budget error path must use O(1) error lane"
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
+worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
+center_lookup = re.search(r"public int getCenterPaletteIndex\\(final int wx, final int wy, final int wz\\) \\{(.*?)\\n\\t\\}", worker_region, re.S)
+assert center_lookup is not None, "center palette lookup method is missing"
+assert "int x = wx - this.volOriginX;" in center_lookup.group(1), "center lookup must reuse cached X origin"
+assert "int y = wy - this.volOriginY;" in center_lookup.group(1), "center lookup must reuse cached Y origin"
+assert "int z = wz - this.volOriginZ;" in center_lookup.group(1), "center lookup must reuse cached Z origin"
+assert "this.snap.sectionX << 4" not in center_lookup.group(1), "center lookup must not recompute section X shift"
+assert "this.snap.sectionY << 4" not in center_lookup.group(1), "center lookup must not recompute section Y shift"
+assert "this.snap.sectionZ << 4" not in center_lookup.group(1), "center lookup must not recompute section Z shift"
+assert "this.volOriginX = (snap.sectionX << 4) - 1;" in worker_region, "cached X origin must be initialized in load"
+assert "this.volOriginY = (snap.sectionY << 4) - 1;" in worker_region, "cached Y origin must be initialized in load"
+assert "this.volOriginZ = (snap.sectionZ << 4) - 1;" in worker_region, "cached Z origin must be initialized in load"
 assert "Arrays.fill(this.blockLight" not in snapshot_builder, "redundant block-light scratch clear remains"
 assert "Arrays.fill(this.skyLight" not in snapshot_builder, "redundant sky-light scratch clear remains"
 assert "Arrays.fill(this.biomeQuartIds" not in snapshot_builder, "constant-zero biome IDs should not be cleared each snapshot"
@@ -1400,3 +1440,4 @@ write(guards_rel, guards)
 print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
 print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")
+print("V38-G cached section origins applied to center palette hot path.")
