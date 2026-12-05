@@ -1377,6 +1377,24 @@ with tempfile.TemporaryDirectory(prefix="block-model-lighter-cache-") as temp_di
     )
 print("V38-AX unified BlockModelLighter primitive position cache regression passed.")
 
+# Compile/run unified block-light cache differential test against independent FIFO reference maps.
+block_lighter_cache_test_rel = "tools/v37-gpu-upload-budget-tests/BlockModelLighterPositionCacheTest.java"
+block_lighter_cache_test = (engine_source_dir / "BlockModelLighterPositionCacheTest.java").read_text()
+write(block_lighter_cache_test_rel, block_lighter_cache_test)
+with tempfile.TemporaryDirectory(prefix="block-model-lighter-cache-") as temp_dir:
+    block_lighter_cache_helper_path = ROOT / block_lighter_cache_rel
+    block_lighter_cache_test_path = ROOT / block_lighter_cache_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(block_lighter_cache_helper_path), str(block_lighter_cache_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.minecraft.client.renderer.block.BlockModelLighterPositionCacheTest"],
+        check=True,
+    )
+print("V38-AX unified BlockModelLighter primitive position cache regression passed.")
+
 # Compile/run sparse/dense decode equivalence, partial-tail, and fused count-validation tests.
 subprocess.run(
     ["python3", str(Path(__file__).resolve().parent / "test_v38_tint_mask_value_reader.py")],
