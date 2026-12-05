@@ -134,6 +134,9 @@ jobs:
           grep -Fq "PackedLightNibblesTest PASS" ci/engine/PackedLightNibblesTest.java
           grep -Fq "TintSourceMetadataCacheTest PASS" ci/engine/TintSourceMetadataCacheTest.java
           grep -Fq "BlockStateIdRunCacheTest PASS" ci/engine/BlockStateIdRunCacheTest.java
+          grep -Fq "lastPaletteIndex = paletteMap.get(paletteId)" ci/apply_v38_progressive_uploads.py
+          grep -Fq "indices[cell] = lastPaletteIndex" ci/apply_v38_progressive_uploads.py
+          grep -Fq "cachedPaletteLookups" ci/engine/BlockStateIdRunCacheTest.java
           grep -Fq "TintSourceIdentityCacheTest PASS" ci/engine/TintSourceIdentityCacheTest.java
           grep -Fq "TintCellCursorTest PASS" ci/engine/TintCellCursorTest.java
           grep -Fq "MeshSortIndexWriterTest PASS" ci/engine/MeshSortIndexWriterTest.java
