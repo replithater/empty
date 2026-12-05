@@ -82,6 +82,20 @@ jobs:
           grep -Fq "perArenaRoundRobin=true" "$GITHUB_WORKSPACE/engine-results/gpu-upload-tests.log"
           grep -Fq "V38-C upload round-robin source guards PASS" "$GITHUB_WORKSPACE/engine-results/upload-source-guards.log"
 
+      - name: Snapshot applied renderer and worker hot-path sources
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202/SOURCE/project"
+          mkdir -p engine-results/source
+          find "$PROJECT/game/src/main/java" -type f \\
+            \\( -name "StagingBuffer.java" -o -name "UberGpuBuffer.java" \\
+               -o -name "SectionRenderDispatcher.java" -o -name "ChunkRenderDispatcher.java" \\
+               -o -name "ByteBufferBuilder.java" -o -name "BufferBuilder.java" \\
+               -o -name "MeshData.java" -o -iname "*worker*result*.java" \\) \\
+            -print -exec cp --parents {} engine-results/source/ \\;
+
       - name: Upload engine regression evidence
         if: always()
         uses: actions/upload-artifact@v4
