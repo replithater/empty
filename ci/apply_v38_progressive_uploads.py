@@ -1191,9 +1191,9 @@ snapshot_builder = replace_once(
     """\t\tsnapshot.blockEntityPositions = null;
 \t\tsnapshot.sparseTintValues = null;
 \t\tsnapshot.sparseTintValueCounts = null;""",
-    """\\t\\tsnapshot.blockEntityPositions = null;
-\\t\\tsnapshot.sparseTintValues = null;
-\\t\\tsnapshot.sparseTintValueCounts = null;""",
+    """\t\tsnapshot.blockEntityPositions = null;
+\t\tsnapshot.sparseTintValues = null;
+\t\tsnapshot.sparseTintValueCounts = null;""",
     "drop snapshot aliases while retaining reusable sparse tint row capacity",
 )
 snapshot_builder = replace_once(
@@ -1275,13 +1275,13 @@ snapshot_builder = replace_once(
 snapshot_builder = replace_once(
     snapshot_builder,
     "sparseTints[r] = captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ);",
-    "sparseTints[r] = captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor);",
+    "sparseTints[r] = captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor, sparseTints[r], scratch.sparseTintValueCounts, r);",
     "pass pooled tint cursor to sparse resolver capture",
 )
 snapshot_builder = replace_once(
     snapshot_builder,
     "final int volOriginX, final int volOriginY, final int volOriginZ) {",
-    "final int volOriginX, final int volOriginY, final int volOriginZ, final TintCellCursor cursor) {",
+    "final int volOriginX, final int volOriginY, final int volOriginZ, final TintCellCursor cursor, final int[] reusableRow, final int[] countOut, final int countIndex) {",
     "accept incremental cursor in sparse tint capture",
 )
 snapshot_builder = replace_once(
