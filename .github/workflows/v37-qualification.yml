@@ -178,6 +178,12 @@ jobs:
           bash "$HANDOFF/BUILD/run-source-tests.sh" \
             2>&1 | tee qualification-logs/source-tests-patched.log
 
+      - name: Cache verified Minecraft 26.2 audio objects
+        uses: actions/cache@v4
+        with:
+          path: handoff/V37-26.2-Handoff-20261202/SOURCE/project/.ci-audio/object-cache
+          key: v37-audio-objects-${{ runner.os }}-asset32-49da57a9512de46382d2fe4b68af047fea7a16f9
+
       - name: Fetch and verify official 26.2 audio objects
         run: |
           set -euo pipefail
@@ -270,6 +276,12 @@ jobs:
             2>&1 | tee qualification-logs/inline-epk-v38-optimized.log
           cp "$OUTPUT" "$OPTIMIZED"
           sha256sum "$BASELINE" "$OPTIMIZED" | tee qualification-logs/paired-html-sha256.txt
+
+      - name: Cache npm package downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: v37-npm-${{ runner.os }}-node22-playwright-${{ env.PLAYWRIGHT_VERSION }}
 
       - name: Cache Playwright Chromium
         uses: actions/cache@v4
