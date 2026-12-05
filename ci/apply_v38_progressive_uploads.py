@@ -1720,7 +1720,7 @@ packed_message_line = packed_message_lines[0]
 packed_call_start = -1
 packed_call_name = None
 for i in range(packed_message_line, max(-1, packed_message_line - 5), -1):
-    match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\\s*\\(", packed_lines[i])
+    match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", packed_lines[i])
     if match:
         packed_call_start = i
         packed_call_name = match.group(1)
@@ -1743,7 +1743,7 @@ packed_lines[packed_call_start:packed_call_end + 1] = [
     f'{ " " * (len(packed_lines[packed_call_start]) - len(packed_lines[packed_call_start].lstrip())) }'
     f'{packed_call_name}("{packed_message}", {packed_condition})'
 ]
-v34_guard = "\\n".join(packed_lines) + "\\n"
+v34_guard = "\n".join(packed_lines) + "\n"
 write(v34_guard_rel, v34_guard)
 
 # Compile/run block-state identity-run palette ID cache test.
