@@ -1015,6 +1015,19 @@ worker_region = replace_once(
 )
 worker_region = replace_once(
     worker_region,
+    """\t\tthis.snap = null;
+\t\tthis.cardinal = null;
+\t\tthis.tintResolverRowCache.reset();""",
+    """\t\tthis.snap = null;
+\t\tthis.cardinal = null;
+\t\tthis.tintResolverRowCache.reset();
+\t\tthis.centerMaxExclusiveX = this.centerMinX;
+\t\tthis.centerMaxExclusiveY = this.centerMinY;
+\t\tthis.centerMaxExclusiveZ = this.centerMinZ;""",
+    "invalidate cached center bounds when releasing a worker snapshot",
+)
+worker_region = replace_once(
+    worker_region,
     """\t@Override
 \tpublic FluidState getFluidState(final BlockPos pos) {
 \t\treturn getBlockState(pos).getFluidState();
@@ -2550,6 +2563,9 @@ assert "if (x < 0 || y < 0 || z < 0" not in worker_region, "separate worker volu
 assert "if (rx < 0 || ry < 0 || rz < 0" not in worker_region, "separate worker tint negative checks remain"
 assert "this.centerMinX = this.volOriginX + 1;" in worker_region, "cached center world minimums must be initialized on load"
 assert "this.centerMaxExclusiveX = this.centerMinX + SectionSnapshot.VOLUME_DIM - 2;" in worker_region, "cached center world exclusive maximums must be initialized on load"
+assert "this.centerMaxExclusiveX = this.centerMinX;" in worker_region, "clear must invalidate the cached X center bound"
+assert "this.centerMaxExclusiveY = this.centerMinY;" in worker_region, "clear must invalidate the cached Y center bound"
+assert "this.centerMaxExclusiveZ = this.centerMinZ;" in worker_region, "clear must invalidate the cached Z center bound"
 assert "isPrecheckedFluidlessCenterPosition" in worker_fluid_policy, "world-coordinate fluid predicate helper was not overlaid"
 fluid_lookup_start = worker_region.index("public FluidState getFluidState(final BlockPos pos) {")
 fluid_lookup_end = worker_region.index("\n\t}", fluid_lookup_start)
