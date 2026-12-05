@@ -896,7 +896,7 @@ worker_region = replace_once(
 )
 worker_region = replace_once(
     worker_region,
-    "return this.tintValues[row][cell];",
+    "return this.snap.tints[row][cell];",
     "return this.tintResolverRowCache.lastValues[cell];",
     "read cached tint row without a two-dimensional array lookup",
 )
