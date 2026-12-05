@@ -1091,6 +1091,18 @@ mesh_job_codec = replace_once(
 \t\t\tTintMaskValueReader.readPresentValues(buf, mask, row, valueCount, SectionSnapshot.TINT_CELLS);""",
     "decode sparse tint rows by density-aware mask iteration",
 )
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    """\t\t\tint actualCount = 0;
+\t\t\tfor (int i = 0; i < mask.length; ++i) {
+\t\t\t\tactualCount += Integer.bitCount(mask[i] & 0xFF);
+\t\t\t}
+\t\t\tif (valueCount != actualCount) {
+\t\t\t\tthrow new IllegalStateException("bad tint value count " + valueCount + ", mask has " + actualCount);
+\t\t\t}""",
+    "",
+    "fuse tint mask count validation into decode traversal",
+)
 write(mesh_job_codec_rel, mesh_job_codec)
 
 # Compile/run sparse/dense decode equivalence and partial-tail tests.
