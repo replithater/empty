@@ -47,6 +47,14 @@ jobs:
           set -euo pipefail
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
 
+      - name: Compile and run prechecked center-fluid lookup regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_worker_fluid_lookup_policy.py
+          python3 ci/test_v38_worker_fluid_lookup_policy.py
+          grep -Fq "WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterCell(x, y, z)" ci/apply_v38_progressive_uploads.py
+          grep -Fq "this.paletteStates[paletteIndex]" ci/apply_v38_progressive_uploads.py
+
       - name: Compile and run V38 external mesh byte-view regression
         run: |
           set -euo pipefail
