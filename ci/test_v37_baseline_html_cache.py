@@ -39,6 +39,10 @@ checks = {
         and WORKFLOW.index("Save immutable V37 baseline standalone HTML")
         < WORKFLOW.index("Cache Playwright Chromium")
     ),
+    "restore and save use the exact same cache key": (
+        len([line for line in WORKFLOW.splitlines() if line.strip().startswith("key: v37-baseline-html-")]) == 2
+        and len(set(line.strip() for line in WORKFLOW.splitlines() if line.strip().startswith("key: v37-baseline-html-"))) == 1
+    ),
     "cache save does not overwrite a previously restored cache": (
         "steps.restore-v37-baseline.outputs.cache-hit != 'true'" in WORKFLOW
         and "uses: actions/cache/save@v4" in WORKFLOW
