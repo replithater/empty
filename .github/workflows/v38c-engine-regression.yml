@@ -16,6 +16,7 @@ on:
       - "engine/reuse-snapshot-zero-scratch"
       - "engine/reuse-sparse-tint-value-counts"
       - "engine/zero-copy-single-slice-webgl-upload"
+      - "engine/paired-benchmark-summary-pr43"
       - "engine/cache-repeated-tint-state"
       - "engine/incremental-tint-cell-coordinates"
       - "engine/avoid-encoding-inline-fallback-jobs"
