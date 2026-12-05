@@ -1750,6 +1750,38 @@ snapshot_builder = replace_once(
     "\t\tif (next != count) {\n\t\t\tthrow new IllegalStateException(\"tint mask population changed during capture: expected \" + count + \", wrote \" + next);\n\t\t}\n\t\treturn row;",
     "retain an exact count-versus-capture invariant",
 )
+# V38-AQ: keep grow-only sparse tint buffers in Scratch and expose only their active prefix.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "s.sparseTintValues = this.sparseTints;",
+    "s.sparseTintValues = this.sparseTints;\n\t\t\ts.sparseTintValueCounts = this.tintCounts;",
+    "bind active tint row counts to the snapshot",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "Arrays.fill(scratch.sparseTints, null);",
+    "snapshot.sparseTintValues = null;\n\t\tsnapshot.sparseTintValueCounts = null;",
+    "drop snapshot aliases but retain pooled tint row capacity",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "captureTintValues(tintMask[r], scratch.tintCounts[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor)",
+    "captureTintValues(tintMask[r], scratch.tintCounts[r], sparseTints[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor)",
+    "pass reusable tint row capacity into capture",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "static int[] captureTintValues(final byte[] mask, final int count, final BlockAndTintGetter region,",
+    "static int[] captureTintValues(final byte[] mask, final int count, final int[] reusableRow, final BlockAndTintGetter region,",
+    "accept reusable tint row capacity",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "return EMPTY_TINTS;\\n\\t\\t}\\n\\t\\tint[] row = new int[count];",
+    "return reusableRow == null ? EMPTY_TINTS : reusableRow;\\n\\t\\t}\\n\\t\\tint[] row = SparseTintRowBuffer.ensureCapacity(reusableRow, count);",
+    "reuse retained tint buffers and keep them for empty rows",
+)
+
 write(snapshot_builder_rel, snapshot_builder)
 
 # Compile/run the exact production counter and exercise duplicate/random marks over all four rows.
