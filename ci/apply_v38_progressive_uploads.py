@@ -1009,14 +1009,14 @@ snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/Se
 snapshot_builder = read(snapshot_builder_rel)
 # V38-L: the only production caller runs sectionHasFluid() before build(); workerable
 # snapshots therefore contain no fluids, so do not re-query fluid state for every center cell.
-snapshot_builder = replace_once(
-    snapshot_builder,
-    """\t\t\t\tif (state.getFluidState().getType().isSame(Fluids.WATER)) {
-\t\t\t\t\tmarkTintCell(tintMask[SectionSnapshot.TINT_WATER], cell);
-\t\t\t\t}""",
+snapshot_builder, fluid_water_checks_removed = re.subn(
+    r"(?m)^([ \\t]*)if \\(state\\.getFluidState\\(\\)\\.getType\\(\\)\\.isSame\\(Fluids\\.WATER\\)\\) \\{\\n[ \\t]*markTintCell\\(tintMask\\[SectionSnapshot\\.TINT_WATER\\], cell\\);\\n\\1\\}",
     "",
-    "remove per-cell water test after fluidless-section gate",
+    snapshot_builder,
+    count=1,
 )
+if fluid_water_checks_removed != 1:
+    raise SystemExit(f"expected one fluid-water tint check to remove, found {fluid_water_checks_removed}")
 snapshot_builder = snapshot_builder.replace("import net.minecraft.world.level.material.Fluids;\n", "")
 snapshot_builder = replace_once(
     snapshot_builder,
