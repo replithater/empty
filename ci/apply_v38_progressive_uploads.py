@@ -888,8 +888,8 @@ dispatcher = replace_once(
 
 # Replace the old linear iterator-based error bypass with an O(1) dedicated lane.
 dispatcher, error_lane_changes = re.subn(
-    r"(?s)java\\.util\\.Iterator<SectionRenderDispatcher\\.WorkerResult> it = this\\.workerResultQueue\\.iterator\\(\\);.*?if \\(wr == null\\) \\{\\s*return;[^\\n]*\\n\\s*\\}",
-    "wr = this.workerResultInstallPolicy.pollError()\\n               if (wr == null) {\\n                  return; // no cheap errors — defer the remaining results to next frame\\n               }",
+    r"(?s)java\.util\.Iterator<SectionRenderDispatcher\.WorkerResult> it = this\.workerResultQueue\.iterator\(\);.*?if \(wr == null\) \{\s*return;[^\n]*\n\s*\}",
+    "wr = this.workerResultInstallPolicy.pollError()\n               if (wr == null) {\n                  return; // no cheap errors — defer the remaining results to next frame\n               }",
     dispatcher,
     count=1,
 )
