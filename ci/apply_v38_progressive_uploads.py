@@ -1442,6 +1442,135 @@ dispatcher = dispatcher.replace(
 )
 write(dispatcher_rel, dispatcher)
 
+# V38-AS: pool block-entity candidate arrays across the asynchronous worker lifetime.
+dispatcher = replace_once(
+    dispatcher,
+    "import net.lax1dude.eaglercraft.v1_8.mesh.MeshJobCodec;",
+    "import net.lax1dude.eaglercraft.v1_8.mesh.BlockEntityPositionBufferPool;\nimport net.lax1dude.eaglercraft.v1_8.mesh.MeshJobCodec;",
+    "import bounded block-entity candidate buffer pool",
+)
+dispatcher = replace_once(
+    dispatcher,
+    "private long @Nullable [] workerBlockEntityPositions;",
+    "private long @Nullable [] workerBlockEntityPositions;\n         private int workerBlockEntityPositionCount;",
+    "track active block-entity candidate prefix on compile task",
+)
+dispatcher = replace_once(
+    dispatcher,
+    """            long[] blockEntityPositions;
+            try {
+               snapshot.jobId = jobId;
+               blockEntityPositions = snapshot.blockEntityPositions;
+               tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette, snapshot.blockStatePaletteCount);
+               jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;
+            } finally {
+               SectionSnapshotBuilder.release(snapshot);
+            }
+            net.lax1dude.eaglercraft.v1_8.minecraft.EaglerClientPerf.meshSnapshot(""",
+    """            long[] blockEntityPositions = null;
+            int blockEntityPositionCount = 0;
+            boolean blockEntityPositionsTransferred = false;
+            try {
+               try {
+                  snapshot.jobId = jobId;
+                  blockEntityPositions = snapshot.blockEntityPositions;
+                  blockEntityPositionCount = snapshot.blockEntityPositionCount;
+                  tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette, snapshot.blockStatePaletteCount);
+                  jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;
+               } finally {
+                  SectionSnapshotBuilder.release(snapshot);
+               }
+               net.lax1dude.eaglercraft.v1_8.minecraft.EaglerClientPerf.meshSnapshot(""",
+    "hold block-entity buffer lease through asynchronous worker routing",
+)
+dispatcher = replace_once(
+    dispatcher,
+    """            this.verifyJobBytes = verifyCopy; // exact worker inputs for the 1-in-32 tripwire
+            this.workerBlockEntityPositions = blockEntityPositions;
+            this.workerJobId = jobId;
+            SectionRenderDispatcher.this.workerInFlight.put(jobId, this);
+            return DISPATCH_ROUTED;
+         }""",
+    """            this.verifyJobBytes = verifyCopy; // exact worker inputs for the 1-in-32 tripwire
+            this.workerJobId = jobId;
+            SectionRenderDispatcher.this.workerInFlight.put(jobId, this);
+            this.workerBlockEntityPositions = blockEntityPositions;
+            this.workerBlockEntityPositionCount = blockEntityPositionCount;
+            blockEntityPositionsTransferred = true;
+            return DISPATCH_ROUTED;
+            } finally {
+               if (!blockEntityPositionsTransferred) {
+                  BlockEntityPositionBufferPool.release(blockEntityPositions);
+               }
+            }
+         }""",
+    "transfer or release block-entity position buffer lease exactly once",
+)
+dispatcher = replace_once(
+    dispatcher,
+    """         private List<BlockEntity> collectBlockEntities() {
+            long[] candidates = this.workerBlockEntityPositions;
+            this.workerBlockEntityPositions = null;
+            if (candidates == null || candidates.length == 0) {
+               return List.of();
+            }
+            List<BlockEntity> out = new ArrayList<>(candidates.length);
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            for (long packedPos : candidates) {
+               pos.set(BlockPos.getX(packedPos), BlockPos.getY(packedPos), BlockPos.getZ(packedPos));
+               BlockEntity blockEntity = this.region.getBlockEntity(pos);
+               if (blockEntity != null) {
+                  out.add(blockEntity);
+               }
+            }
+            return out;
+         }
+
+         void releaseWorkerBlockEntityPositions() {
+            this.workerBlockEntityPositions = null;
+         }""",
+    """         private List<BlockEntity> collectBlockEntities() {
+            long[] candidates = this.workerBlockEntityPositions;
+            int candidateCount = this.workerBlockEntityPositionCount;
+            if (candidates == null || candidateCount == 0) {
+               this.releaseWorkerBlockEntityPositions();
+               return List.of();
+            }
+            List<BlockEntity> out = new ArrayList<>(candidateCount);
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            for (int i = 0; i < candidateCount; ++i) {
+               long packedPos = candidates[i];
+               pos.set(BlockPos.getX(packedPos), BlockPos.getY(packedPos), BlockPos.getZ(packedPos));
+               BlockEntity blockEntity = this.region.getBlockEntity(pos);
+               if (blockEntity != null) {
+                  out.add(blockEntity);
+               }
+            }
+            this.releaseWorkerBlockEntityPositions();
+            return out;
+         }
+
+         void releaseWorkerBlockEntityPositions() {
+            long[] candidates = this.workerBlockEntityPositions;
+            this.workerBlockEntityPositions = null;
+            this.workerBlockEntityPositionCount = 0;
+            BlockEntityPositionBufferPool.release(candidates);
+         }""",
+    "consume active candidate positions and return the retained array",
+)
+dispatcher = replace_once(
+    dispatcher,
+    "            this.workerBlockEntityPositions = null;\n            RenderSection.this.onCompileTaskFinished(this);",
+    "            this.releaseWorkerBlockEntityPositions();\n            RenderSection.this.onCompileTaskFinished(this);",
+    "return worker candidate buffer when retained inputs are released",
+)
+dispatcher = replace_once(
+    dispatcher,
+    "               this.workerBlockEntityPositions = null;\n               int jobId = this.workerJobId;",
+    "               this.releaseWorkerBlockEntityPositions();\n               int jobId = this.workerJobId;",
+    "return worker candidate buffer on task cancellation",
+)
+
 # V38-E: packed-light scratch arrays are filled sequentially, so the even cell can
 # overwrite each packed byte and the odd cell can set its high nibble without pre-clearing.
 packed_light_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/PackedLightNibbles.java"
