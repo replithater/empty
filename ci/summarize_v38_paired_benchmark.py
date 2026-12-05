@@ -58,6 +58,14 @@ def format_pct(values: list[Any]) -> str:
 def is_complete_pair(pair: dict[str, Any], minimum_samples: int) -> bool:
     if pair.get("complete") is not True:
         return False
+    if (pair.get("baselinePageErrors", 0) or 0) != 0 or (pair.get("optimizedPageErrors", 0) or 0) != 0:
+        return False
+    mode = pair.get("mode")
+    if mode != "nomesh" and (
+        pair.get("baselineWorkerModeConfirmed") is not True
+        or pair.get("optimizedWorkerModeConfirmed") is not True
+    ):
+        return False
     frame_samples = pair.get("frameSamples")
     if not isinstance(frame_samples, dict):
         return False
