@@ -66,7 +66,7 @@ jobs:
       - name: Keep long qualification runs from being cancelled
         run: |
           set -euo pipefail
-          grep -Fq 'group: v37-qualification-${{ github.ref }}' .github/workflows/v37-qualification.yml
+          grep -Eq '^[[:space:]]+group: v37-qualification-.*github\\.ref' .github/workflows/v37-qualification.yml
           grep -Fq 'cancel-in-progress: false' .github/workflows/v37-qualification.yml
           if grep -Fq 'cancel-in-progress: true' .github/workflows/v37-qualification.yml; then
             echo "::error::A new commit must not cancel an active long qualification run."
