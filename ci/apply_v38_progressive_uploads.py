@@ -803,11 +803,11 @@ write(policy_rel, result_policy)
 dispatcher = replace_once(
     dispatcher,
     '''   private final ArrayDeque<SectionRenderDispatcher.WorkerResult> workerResultQueue = new ArrayDeque<>();''',
-    '''   private final ArrayDeque<SectionRenderDispatcher.WorkerResult> workerResultQueue = new ArrayDeque<>();
-   private final WorkerResultInstallPolicy<SectionRenderDispatcher.WorkerResult> workerResultInstallPolicy =
+    '''   private final WorkerResultInstallPolicy<SectionRenderDispatcher.WorkerResult> workerResultInstallPolicy =
       new WorkerResultInstallPolicy<>(WorkerResultInstallPolicy.DEFAULT_MAX_PRIORITY_BURST);''',
-    "worker-result bounded install policy field",
+    "constant-time worker-result lanes field",
 )
+dispatcher = dispatcher.replace("import java.util.ArrayDeque;" + chr(10), "")
 
 dispatcher = replace_once(
     dispatcher,
@@ -844,6 +844,16 @@ dispatcher = replace_once(
       public boolean isPriorityInstall() {
          return this.priority && !this.error;
       }
+
+      @Override
+      public boolean isPriorityResult() {
+         return this.priority;
+      }
+
+      @Override
+      public boolean isErrorResult() {
+         return this.error;
+      }
    }''',
     "WorkerResult priority snapshot",
 )
@@ -861,11 +871,7 @@ dispatcher = replace_once(
          boolean priority = task != null && task.playerPriority();
          SectionRenderDispatcher.WorkerResult result =
             new SectionRenderDispatcher.WorkerResult(jobId, blob, error, message, priority);
-         if (priority) {
-            this.workerResultQueue.addFirst(result);
-         } else {
-            this.workerResultQueue.addLast(result);
-         }''',
+         this.workerResultInstallPolicy.enqueue(result);''',
     "enqueue priority snapshot",
 )
 
@@ -875,10 +881,20 @@ dispatcher = replace_once(
                wr = this.workerResultQueue.poll();
             } else {''',
     '''            if (!capped) {
-               wr = this.workerResultInstallPolicy.poll(this.workerResultQueue);
+               wr = this.workerResultInstallPolicy.poll();
             } else {''',
-    "bounded worker-result poll",
+    "constant-time successful worker-result poll",
 )
+
+# Replace the old linear iterator-based error bypass with an O(1) dedicated lane.
+dispatcher, error_lane_changes = re.subn(
+    r"(?s)java\.util\.Iterator<SectionRenderDispatcher\.WorkerResult> it = this\.workerResultQueue\.iterator\(\);.*?if \(wr == null\) \{\s*return;[^\n]*\n\s*\}",
+    "wr = this.workerResultInstallPolicy.pollError();\n               if (wr == null) {\n                  return; // no cheap errors — defer the remaining results to next frame\n               }",
+    dispatcher,
+    count=1,
+)
+if error_lane_changes != 1:
+    raise SystemExit(f"expected one worker-result error iterator to replace, found {error_lane_changes}")
 
 dispatcher = replace_once(
     dispatcher,
@@ -886,13 +902,20 @@ dispatcher = replace_once(
          this.workerResultQueue.clear();
       }
       if (this.meshReconstructBuffers != null) {''',
-    '''      synchronized (this.workerResultQueue) {
-         this.workerResultQueue.clear();
+    '''      synchronized (this.workerResultInstallPolicy) {
+         this.workerResultInstallPolicy.clear();
          this.workerResultInstallPolicy.reset();
       }
       if (this.meshReconstructBuffers != null) {''',
-    "reset worker-result policy on dispose",
+    "clear constant-time worker-result lanes on dispose",
 )
+
+# All queue access (enqueue, drain, counters, and disposal) shares the same monitor.
+dispatcher = dispatcher.replace("synchronized (this.workerResultQueue)", "synchronized (this.workerResultInstallPolicy)")
+dispatcher = dispatcher.replace("this.workerResultQueue.isEmpty()", "this.workerResultInstallPolicy.isEmpty()")
+dispatcher = dispatcher.replace("this.workerResultQueue.size()", "this.workerResultInstallPolicy.size()")
+if "workerResultQueue" in dispatcher:
+    raise SystemExit("legacy workerResultQueue reference remains after constant-time lane migration")
 write(dispatcher_rel, dispatcher)
 
 # Compile/run an isolated deterministic test against the exact policy class written above.
@@ -1298,6 +1321,9 @@ assert "this.gpuUploadArenaCursor" in dispatcher, "rotating upload-lane start mu
 assert "WorkerResultInstallPolicy" in dispatcher, "bounded priority result installation policy missing"
 assert "DEFAULT_MAX_PRIORITY_BURST" in dispatcher, "bounded urgent install burst missing"
 assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset on dispose missing"
+assert "workerResultQueue" not in dispatcher, "legacy scanning result deque must be removed"
+assert "workerResultInstallPolicy.pollError()" in dispatcher, "over-budget error path must use O(1) error lane"
+assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "stagedAllocationOrder" in uber, "per-arena staged-upload round-robin queue missing"
 assert "enqueueStagedAllocation(key)" in uber, "deferred staged meshes must rotate to the queue tail"
 assert "entriesVisitedThisTurn" in uber, "staged-upload work must be bounded per turn"
