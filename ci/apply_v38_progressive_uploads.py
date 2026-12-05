@@ -803,11 +803,11 @@ write(policy_rel, result_policy)
 dispatcher = replace_once(
     dispatcher,
     '''   private final ArrayDeque<SectionRenderDispatcher.WorkerResult> workerResultQueue = new ArrayDeque<>();''',
-    '''   private final ArrayDeque<SectionRenderDispatcher.WorkerResult> workerResultQueue = new ArrayDeque<>();
-   private final WorkerResultInstallPolicy<SectionRenderDispatcher.WorkerResult> workerResultInstallPolicy =
+    '''   private final WorkerResultInstallPolicy<SectionRenderDispatcher.WorkerResult> workerResultInstallPolicy =
       new WorkerResultInstallPolicy<>(WorkerResultInstallPolicy.DEFAULT_MAX_PRIORITY_BURST);''',
-    "worker-result bounded install policy field",
+    "constant-time worker-result lanes field",
 )
+dispatcher = dispatcher.replace("import java.util.ArrayDeque;\\n", "")
 
 dispatcher = replace_once(
     dispatcher,
@@ -843,6 +843,16 @@ dispatcher = replace_once(
       @Override
       public boolean isPriorityInstall() {
          return this.priority && !this.error;
+      }
+
+      @Override
+      public boolean isPriorityResult() {
+         return this.priority;
+      }
+
+      @Override
+      public boolean isErrorResult() {
+         return this.error;
       }
    }''',
     "WorkerResult priority snapshot",
