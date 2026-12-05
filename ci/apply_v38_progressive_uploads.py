@@ -412,7 +412,6 @@ staging = replace_once(
             MemoryUtil.memFree(this.overflowBuffer);
             this.overflowBuffer = null;
             this.overflowWriteOffset = 0;
-            this.overflowHandleCount = 0;
          }
          MemoryUtil.memFree(this.stagingBuffer);
       }''',
