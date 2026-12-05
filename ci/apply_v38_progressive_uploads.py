@@ -1010,13 +1010,27 @@ mesh_job_codec = replace_once(
 )
 mesh_job_codec = replace_once(
     mesh_job_codec,
-    "\t\t\t\ttintCounts[r] += Integer.bitCount(s.tintMask[r][i] & 0xFF);",
-    "\t\t\t\ttintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);",
-    "accumulate mask bits without a count array",
+    """\t\t\tfor (int i = 0; i < SectionSnapshot.TINT_MASK_BYTES; ++i) {
+\t\t\t\ttintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);
+\t\t\t}""",
+    """\t\t\tif (sparseTints) {
+\t\t\t\tint[] sparseRow = s.sparseTintValues[r];
+\t\t\t\tif (sparseRow == null || sparseRow.length > SectionSnapshot.TINT_CELLS) {
+\t\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] has an invalid length");
+\t\t\t\t}
+\t\t\t\ttintCount = sparseRow.length;
+\t\t\t} else {
+\t\t\t\tfor (int i = 0; i < SectionSnapshot.TINT_MASK_BYTES; ++i) {
+\t\t\t\t\ttintCount += Integer.bitCount(s.tintMask[r][i] & 0xFF);
+\t\t\t\t}
+\t\t\t}""",
+    "reuse sparse row lengths for exact tint counts and keep dense mask counting",
 )
 mesh_job_codec = replace_once(
     mesh_job_codec,
-    """\t\t\tif (sparseTints && (s.sparseTintValues[r] == null || s.sparseTintValues[r].length != tintCounts[r])) {""",
+    """\t\t\tif (sparseTints && (s.sparseTintValues[r] == null || s.sparseTintValues[r].length != tintCounts[r])) {
+\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must be " + tintCounts[r] + " values");
+\t\t\t}""",
     """\t\t\tif (r == 0) {
 \t\t\t\ttintCount0 = tintCount;
 \t\t\t} else if (r == 1) {
@@ -1027,9 +1041,8 @@ mesh_job_codec = replace_once(
 \t\t\t\ttintCount3 = tintCount;
 \t\t\t} else {
 \t\t\t\tthrow new IllegalStateException("unsupported tint resolver count " + SectionSnapshot.TINT_RESOLVER_COUNT);
-\t\t\t}
-\t\t\tif (sparseTints && (s.sparseTintValues[r] == null || s.sparseTintValues[r].length != tintCount)) {""",
-    "store and validate each fixed tint row count",
+\t\t\t}""",
+    "store fixed tint row counts after validating sparse row storage",
 )
 mesh_job_codec = replace_once(
     mesh_job_codec,
@@ -2299,8 +2312,12 @@ assert "mesh.vertexBufferSlice().size()" in mesh_result_codec, "result sizing mu
 assert "putBuffer(out, pos, mesh.vertexBuffer())" in mesh_result_codec, "result encoding must create the vertex view only in the write pass"
 assert "int[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT]" not in mesh_job_codec, "per-job tint count scratch array remains"
 assert "int tintCount0 = 0;" in mesh_job_codec and "int tintCount3 = 0;" in mesh_job_codec, "four scalar tint counters must be present"
-assert "Integer.bitCount(s.tintMask[r][i] & 0xFF)" in mesh_job_codec, "tint mask validation must remain enabled"
-assert "s.sparseTintValues[r].length != tintCount" in mesh_job_codec, "sparse tint value count must still match the mask"
+assert "Integer.bitCount(s.tintMask[r][i] & 0xFF)" in mesh_job_codec, "dense tint fallback must retain mask counting"
+assert "tintCount = sparseRow.length;" in mesh_job_codec, "sparse tint count must come from its compact value row"
+assert "sparseRow.length > SectionSnapshot.TINT_CELLS" in mesh_job_codec, "sparse tint row length must be bounded by the mask domain"
+sparse_count_start = mesh_job_codec.index("if (sparseTints) {", mesh_job_codec.index("int tintCount = 0;"))
+sparse_count_end = mesh_job_codec.index("} else {", sparse_count_start)
+assert "Integer.bitCount" not in mesh_job_codec[sparse_count_start:sparse_count_end], "sparse encoding must not pre-count mask bytes"
 assert "(tintCount0 + tintCount1 + tintCount2 + tintCount3) << 2" in mesh_job_codec, "exact job byte allocation must include every tint row"
 assert "tintCounts[" not in mesh_job_codec, "legacy tint-count array reference remains after scalar conversion"
 assert "rowTintCount" in mesh_job_codec and "buf.putShort((short) rowTintCount)" in mesh_job_codec, "row header must be written from the scalar count"
@@ -2311,6 +2328,8 @@ assert "TintMaskValueWriter.writePresentValues(buf, mask, row, sparseTints, Sect
 assert "for (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i)" not in tint_values_section, "dense tint cell scan remains in job encoding"
 tint_writer = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueWriter.java").read_text()
 assert "Integer.numberOfTrailingZeros(bits)" in tint_writer and "bits &= bits - 1;" in tint_writer, "tint value writer must consume set bits in ascending order"
+assert "int byteCount = Integer.bitCount(bits);" in tint_writer, "sparse writer must count populated bits in the same byte pass"
+assert "byteCount > row.length - next" in tint_writer and "if (next != row.length)" in tint_writer, "sparse writer must reject row/mask count mismatches without a pre-count pass"
 assert "int fullBytes = tintCellCount >>> 3;" in tint_writer and "int tailBits = tintCellCount & 7;" in tint_writer, "tint mask byte prefix and partial tail must be split before iteration"
 assert "if (cell < tintCellCount)" not in tint_writer, "per-set-bit tint cell bounds branch remains"
 assert "sparse ? row[next++] : row[cell]" not in tint_writer, "per-set-bit sparse/dense mode branch remains"
@@ -2477,6 +2496,7 @@ print("V38-AG SectionSnapshotBuilder advances the packed Y field between Z rows 
 print("V38-AH SectionSnapshotBuilder advances X/Y/Z packed fields from one per-volume base with carry-safe wrap deltas.")
 print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
+print("V38-AI MeshJobCodec uses sparse value-row lengths for exact tint sizing and validates counts during set-bit serialization.")
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
 print("V38-R MeshJobCodec serializes tint values by set-bit iteration instead of a dense 5,832-cell scan.")
 print("V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration and dense rows by a single pass.")
