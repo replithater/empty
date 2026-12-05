@@ -38,19 +38,17 @@ jobs:
       - name: Find worker lookup call sites
         run: |
           set -euo pipefail
-          PROJECT="handoff/V37-26.2-Handoff-20261202/SOURCE/project"
           python3 - <<'PY'
           from pathlib import Path
-          import re
           root = Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project/game/src/main/java")
-          pat = re.compile(r"getCenterPaletteIndex|getPaletteIndex|getBlockState\\(|getBrightness\\(|getBlockTint\\(|getFluidState\\(")
+          needles = ("getCenterPaletteIndex", "getPaletteIndex", "getBlockState(", "getBrightness(", "getBlockTint(", "getFluidState(")
           count = 0
           for path in sorted(root.rglob("*.java")):
               try:
                   lines = path.read_text(errors="replace").splitlines()
               except OSError:
                   continue
-              hits = [i for i,line in enumerate(lines) if pat.search(line)]
+              hits = [i for i,line in enumerate(lines) if any(token in line for token in needles)]
               if not hits:
                   continue
               print(f"===== {path.relative_to(root)} =====")
