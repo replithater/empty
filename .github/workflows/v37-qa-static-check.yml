@@ -33,6 +33,9 @@ jobs:
           set -euo pipefail
           node --check ci/v37-gameplay-inventory.mjs
           node --check ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "MIN_PHASE_FRAME_SAMPLES" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "stationary-frame-samples-below-minimum" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "incomplete-pairs=" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "import { chromium } from 'playwright';" ci/v37-gameplay-inventory.mjs
           grep -Fq "import { chromium } from 'playwright';" ci/v37-fps-eight-chunk-ab.mjs
 
