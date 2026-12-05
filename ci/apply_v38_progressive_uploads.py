@@ -869,6 +869,36 @@ worker_region = replace_once(
 )
 worker_region = replace_once(
     worker_region,
+    "int[] palette = snap.blockStatePalette;",
+    "int[] palette = snap.blockStatePalette;\n\t\tint paletteCount = snap.blockStatePaletteCount;\n\t\tif (paletteCount < 0 || paletteCount > palette.length) {\n\t\t\tthrow new IllegalArgumentException(\"blockStatePaletteCount is outside the palette backing array\");\n\t\t}",
+    "validate active palette prefix when loading worker snapshot",
+)
+worker_region = replace_once(
+    worker_region,
+    "if (this.paletteStates.length < palette.length)",
+    "if (this.paletteStates.length < paletteCount)",
+    "size worker palette storage from active palette count",
+)
+worker_region = replace_once(
+    worker_region,
+    "Arrays.copyOf(this.paletteStates, palette.length)",
+    "Arrays.copyOf(this.paletteStates, paletteCount)",
+    "grow worker palette storage only to active count",
+)
+worker_region = replace_once(
+    worker_region,
+    "this.activePaletteLength = palette.length;",
+    "this.activePaletteLength = paletteCount;",
+    "track exact active worker palette length",
+)
+worker_region = replace_once(
+    worker_region,
+    "for (int i = 0; i < palette.length; ++i)",
+    "for (int i = 0; i < paletteCount; ++i)",
+    "load only active worker palette IDs",
+)
+worker_region = replace_once(
+    worker_region,
     """\t\tthis.snap = null;
 \t\tthis.cardinal = null;""",
     """\t\tthis.snap = null;
@@ -1183,6 +1213,29 @@ subprocess.run(
 dispatcher_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java"
 dispatcher = read(dispatcher_rel)
 
+mesh_worker_runtime_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerRuntime.java"
+mesh_worker_runtime = read(mesh_worker_runtime_rel)
+mesh_worker_runtime = replace_once(
+    mesh_worker_runtime,
+    "public static boolean ensureTableCoverage(final int[] paletteIds) {",
+    """public static boolean ensureTableCoverage(final int[] paletteIds) {
+		return ensureTableCoverage(paletteIds, paletteIds.length);
+	}
+
+	public static boolean ensureTableCoverage(final int[] paletteIds, final int paletteCount) {
+		if (paletteCount < 0 || paletteCount > paletteIds.length) {
+			throw new IllegalArgumentException("paletteCount is outside the palette backing array");
+		}""",
+    "add active-prefix model table coverage overload",
+)
+mesh_worker_runtime = replace_once(
+    mesh_worker_runtime,
+    "for (int id : paletteIds) {",
+    "for (int i = 0; i < paletteCount; ++i) {\n\t\t\tint id = paletteIds[i];",
+    "scan only active model table palette IDs",
+)
+write(mesh_worker_runtime_rel, mesh_worker_runtime)
+
 # V38-X: Enum.values() returns a new array on each call. Both of these dispatcher
 # loops run repeatedly (per frame / per section upload callback), so share one
 # immutable-by-convention enum-order array for the lifetime of the dispatcher class.
@@ -1230,7 +1283,7 @@ dispatcher = replace_once(
                jobBytes = MeshJobCodec.encode(snapshot);
                tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);""",
     """               blockEntityPositions = snapshot.blockEntityPositions;
-               tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);
+               tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette, snapshot.blockStatePaletteCount);
                jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;""",
     "check model-table coverage before allocating a worker job blob",
 )
@@ -2560,7 +2613,7 @@ assert "Arrays.fill(row, -1);" in tint_mask_reader, "sparse decoding must initia
 assert "Integer.numberOfTrailingZeros(bits)" in tint_mask_reader and "bits &= bits - 1;" in tint_mask_reader, "sparse decoding must visit set bits only"
 assert "TINT_RESOLVER_COUNT = 4" in section_snapshot, "scalar tint-count storage requires exactly four resolver rows"
 assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
-coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
+coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette, snapshot.blockStatePaletteCount);")
 job_encode = dispatcher.index("jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;")
 assert coverage_check < job_encode, "table coverage must be established before allocating the encoded job blob"
 assert "jobBytes = MeshJobCodec.encode(snapshot);" not in dispatcher, "unconditional snapshot serialization remains on inline fallback path"
