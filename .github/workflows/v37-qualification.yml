@@ -243,10 +243,9 @@ jobs:
               bash "$HANDOFF/BUILD/build-standalone.sh" > "$attempt_log" 2>&1
               BUILD_STATUS=$?
               set -e
-              {
-                printf '\\n===== %s attempt %s/%s (exit %s) =====\\n' "$phase" "$attempt" "$MAX_MAVEN_RETRY_ATTEMPTS" "$BUILD_STATUS"
-                cat "$attempt_log"
-              } >> "$aggregate_log"
+              echo "===== $phase attempt $attempt/$MAX_MAVEN_RETRY_ATTEMPTS (exit $BUILD_STATUS) =====" >> "$aggregate_log"
+              cat "$attempt_log" >> "$aggregate_log"
+              echo >> "$aggregate_log"
               if [ "$BUILD_STATUS" -eq 0 ]; then
                 break
               fi
