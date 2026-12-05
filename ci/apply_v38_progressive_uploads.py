@@ -1381,10 +1381,27 @@ snapshot_builder = replace_once(
 				lastPaletteState = state;
 				lastPaletteId = Block.getId(state);
 				lastPaletteStateIsAir = state.isAir();
+				int paletteId = lastPaletteId;
+				lastPaletteIndex = paletteMap.get(paletteId);
+				if (lastPaletteIndex < 0) {
+					lastPaletteIndex = paletteList.size();
+					paletteMap.put(paletteId, lastPaletteIndex);
+					paletteList.add(paletteId);
+				}
 			}
 			int id = lastPaletteId;""",
     "reuse palette ID across contiguous identical block states",
 )
+# V38-AB: reuse the palette slot for each contiguous BlockState identity run.
+snapshot_builder, palette_cache_changes = re.subn(
+    r"(?m)^[ \t]*int pi = paletteMap\.get\(id\);\n[ \t]*if \(pi < 0\) \{\n[ \t]*pi = paletteList\.size\(\);\n[ \t]*paletteMap\.put\(id, pi\);\n[ \t]*paletteList\.add\(id\);\n[ \t]*\}\n[ \t]*indices\[cell\] = pi;",
+    "indices[cell] = lastPaletteIndex;",
+    snapshot_builder,
+    count=1,
+)
+if palette_cache_changes != 1:
+    raise SystemExit(f"expected one per-cell palette map lookup block to replace, found {palette_cache_changes}")
+
 snapshot_builder = replace_once(
     snapshot_builder,
     "if (!state.isAir() && x > 0 && x < 17 && y > 0 && y < 17 && z > 0 && z < 17) {",
@@ -1396,6 +1413,7 @@ snapshot_builder = replace_once(
     "int cell = 0;",
     """BlockState lastPaletteState = null;
 		int lastPaletteId = 0;
+		int lastPaletteIndex = -1;
 		boolean lastPaletteStateIsAir = true;
 		BlockState lastTintState = null;
 		List<BlockTintSource> lastTintSources = java.util.Collections.emptyList();
@@ -2111,6 +2129,7 @@ assert "Arrays.fill(this.sparseTints" not in snapshot_builder, "sparse tint refe
 assert "Arrays.fill(scratch.sparseTints, null)" in snapshot_builder, "release must clear sparse tint references before pooling scratch"
 assert "sparseTints[r] = captureTintValues" in snapshot_builder, "every sparse tint row must be overwritten during build"
 assert "BlockState lastPaletteState = null;" in snapshot_builder, "snapshot builder must initialize its palette ID identity cache"
+assert "int lastPaletteIndex = -1;" in snapshot_builder, "snapshot builder must initialize the palette-index run cache"
 assert "if (state != lastPaletteState)" in snapshot_builder, "palette ID cache must key by block-state identity"
 assert "lastPaletteId = Block.getId(state);" in snapshot_builder, "global block ID must refresh on state identity changes"
 assert "int id = lastPaletteId;" in snapshot_builder, "snapshot cell must use cached global block ID"
@@ -2119,6 +2138,10 @@ assert "lastPaletteStateIsAir = state.isAir();" in snapshot_builder, "air state 
 snapshot_scan_start = snapshot_builder.index("int cell = 0;")
 snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.toIntArray();", snapshot_scan_start)
 snapshot_scan = snapshot_builder[snapshot_scan_start:snapshot_scan_end]
+assert "lastPaletteIndex = paletteMap.get(paletteId);" in snapshot_scan, "palette map lookup must occur on state identity changes"
+assert snapshot_scan.count("lastPaletteIndex = paletteMap.get(paletteId);") == 1, "palette index lookup must have one identity-run cache site"
+assert "indices[cell] = lastPaletteIndex;" in snapshot_scan, "snapshot cell must use the cached palette index"
+assert "int pi = paletteMap.get(id);" not in snapshot_scan, "per-cell palette map lookup remains"
 assert "if (!lastPaletteStateIsAir && x > 0" in snapshot_scan, "center cell predicate must use cached air-state flag"
 assert snapshot_scan.count("lastPaletteStateIsAir = state.isAir();") == 1, "air-state lookup must occur only in the palette identity-change branch"
 assert "if (!state.isAir()" not in snapshot_scan, "per-cell isAir predicate remains in snapshot loop"
@@ -2161,6 +2184,7 @@ print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and
 print("V38 per-state tint metadata cache applied; resolver rows and offsets are precomputed on state changes.")
 print("V38-Z SectionSnapshotBuilder caches Block.getId across contiguous identical BlockState identities.")
 print("V38-AA SectionSnapshotBuilder caches isAir alongside Block.getId across contiguous identical BlockState identities.")
+print("V38-AB SectionSnapshotBuilder caches palette indices alongside Block IDs and air flags across contiguous identical BlockState identities.")
 print("V38-H consecutive block-state tint-source cache applied.")
 print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
