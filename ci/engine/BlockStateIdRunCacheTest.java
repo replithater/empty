@@ -2,28 +2,31 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 public final class BlockStateIdRunCacheTest {
+   private static final class Results {
+      final int[] ids;
+      final boolean[] air;
+
+      Results(int size) {
+         this.ids = new int[size];
+         this.air = new boolean[size];
+      }
+   }
+
    private static void check(boolean condition, String message) {
       if (!condition) throw new AssertionError(message);
    }
 
-   private static int[] buildReference(BlockState[] states) {
-      int[] ids = new int[states.length];
+   private static Results buildReference(BlockState[] states) {
+      Results result = new Results(states.length);
       for (int i = 0; i < states.length; ++i) {
-         ids[i] = Block.getId(states[i]);
+         result.ids[i] = Block.getId(states[i]);
+         result.air[i] = states[i].isAir();
       }
-      return ids;
+      return result;
    }
 
-   private static boolean[] buildReferenceAir(BlockState[] states) {
-      boolean[] air = new boolean[states.length];
-      for (int i = 0; i < states.length; ++i) {
-         air[i] = states[i].isAir();
-      }
-      return air;
-   }
-
-   private static int[] buildCached(BlockState[] states) {
-      int[] ids = new int[states.length];
+   private static Results buildCached(BlockState[] states) {
+      Results result = new Results(states.length);
       BlockState lastState = null;
       int lastId = 0;
       boolean lastStateIsAir = true;
@@ -34,28 +37,10 @@ public final class BlockStateIdRunCacheTest {
             lastId = Block.getId(state);
             lastStateIsAir = state.isAir();
          }
-         ids[i] = lastId;
-         // The real snapshot loop consumes this cached flag for its !isAir() branch.
-         if (lastStateIsAir) {
-            ids[i] |= 0; // Preserve the ID while exercising the same cached property read.
-         }
+         result.ids[i] = lastId;
+         result.air[i] = lastStateIsAir;
       }
-      return ids;
-   }
-
-   private static boolean[] buildCachedAir(BlockState[] states) {
-      boolean[] air = new boolean[states.length];
-      BlockState lastState = null;
-      boolean lastStateIsAir = true;
-      for (int i = 0; i < states.length; ++i) {
-         BlockState state = states[i];
-         if (state != lastState) {
-            lastState = state;
-            lastStateIsAir = state.isAir();
-         }
-         air[i] = lastStateIsAir;
-      }
-      return air;
+      return result;
    }
 
    public static void main(String[] args) {
@@ -83,21 +68,19 @@ public final class BlockStateIdRunCacheTest {
 
       Block.resetLookupCalls();
       BlockState.resetAirChecks();
-      int[] expected = buildReference(states);
-      boolean[] expectedAir = buildReferenceAir(states);
+      Results expected = buildReference(states);
       int referenceLookups = Block.lookupCalls();
       int referenceAirChecks = BlockState.airChecks();
 
       Block.resetLookupCalls();
       BlockState.resetAirChecks();
-      int[] actual = buildCached(states);
-      boolean[] actualAir = buildCachedAir(states);
+      Results actual = buildCached(states);
       int cachedLookups = Block.lookupCalls();
       int cachedAirChecks = BlockState.airChecks();
 
-      check(java.util.Arrays.equals(actual, expected),
+      check(java.util.Arrays.equals(actual.ids, expected.ids),
          "cached palette IDs must exactly match per-cell Block.getId results");
-      check(java.util.Arrays.equals(actualAir, expectedAir),
+      check(java.util.Arrays.equals(actual.air, expected.air),
          "cached air-state flags must exactly match per-cell isAir results");
 
       int identityRuns = 0;
