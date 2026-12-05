@@ -869,6 +869,36 @@ worker_region = replace_once(
 )
 worker_region = replace_once(
     worker_region,
+    "int[] palette = snap.blockStatePalette;",
+    "int[] palette = snap.blockStatePalette;\n\t\tint paletteCount = snap.blockStatePaletteCount;\n\t\tif (paletteCount < 0 || paletteCount > palette.length) {\n\t\t\tthrow new IllegalArgumentException(\"blockStatePaletteCount is outside the palette backing array\");\n\t\t}",
+    "validate active palette prefix when loading worker snapshot",
+)
+worker_region = replace_once(
+    worker_region,
+    "if (this.paletteStates.length < palette.length)",
+    "if (this.paletteStates.length < paletteCount)",
+    "size worker palette storage from active palette count",
+)
+worker_region = replace_once(
+    worker_region,
+    "Arrays.copyOf(this.paletteStates, palette.length)",
+    "Arrays.copyOf(this.paletteStates, paletteCount)",
+    "grow worker palette storage only to active count",
+)
+worker_region = replace_once(
+    worker_region,
+    "this.activePaletteLength = palette.length;",
+    "this.activePaletteLength = paletteCount;",
+    "track exact active worker palette length",
+)
+worker_region = replace_once(
+    worker_region,
+    "for (int i = 0; i < palette.length; ++i)",
+    "for (int i = 0; i < paletteCount; ++i)",
+    "load only active worker palette IDs",
+)
+worker_region = replace_once(
+    worker_region,
     """\t\tthis.snap = null;
 \t\tthis.cardinal = null;""",
     """\t\tthis.snap = null;
@@ -993,6 +1023,18 @@ write(mesh_result_codec_rel, mesh_result_codec)
 # primitive locals rather than allocating a four-element int[] for every worker job.
 mesh_job_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java"
 mesh_job_codec = read(mesh_job_codec_rel)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "\t\tint p = s.blockStatePalette.length;",
+    "\t\tint p = s.blockStatePaletteCount;\n\t\tif (p < 0 || p > s.blockStatePalette.length || p > SectionSnapshot.VOLUME_CELLS) {\n\t\t\tthrow new IllegalArgumentException(\"blockStatePaletteCount is outside the palette backing array\");\n\t\t}",
+    "size worker palette serialization from the active prefix",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "s.blockStatePalette = palette;",
+    "s.blockStatePalette = palette;\n\t\ts.blockStatePaletteCount = p;",
+    "record exact palette count on worker decode",
+)
 mesh_job_codec = replace_once(
     mesh_job_codec,
     """\t\tif (sparseTints) {
@@ -1171,6 +1213,29 @@ subprocess.run(
 dispatcher_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java"
 dispatcher = read(dispatcher_rel)
 
+mesh_worker_runtime_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerRuntime.java"
+mesh_worker_runtime = read(mesh_worker_runtime_rel)
+mesh_worker_runtime = replace_once(
+    mesh_worker_runtime,
+    "public static boolean ensureTableCoverage(final int[] paletteIds) {",
+    """public static boolean ensureTableCoverage(final int[] paletteIds) {
+		return ensureTableCoverage(paletteIds, paletteIds.length);
+	}
+
+	public static boolean ensureTableCoverage(final int[] paletteIds, final int paletteCount) {
+		if (paletteCount < 0 || paletteCount > paletteIds.length) {
+			throw new IllegalArgumentException("paletteCount is outside the palette backing array");
+		}""",
+    "add active-prefix model table coverage overload",
+)
+mesh_worker_runtime = replace_once(
+    mesh_worker_runtime,
+    "for (int id : paletteIds) {",
+    "for (int i = 0; i < paletteCount; ++i) {\n\t\t\tint id = paletteIds[i];",
+    "scan only active model table palette IDs",
+)
+write(mesh_worker_runtime_rel, mesh_worker_runtime)
+
 # V38-X: Enum.values() returns a new array on each call. Both of these dispatcher
 # loops run repeatedly (per frame / per section upload callback), so share one
 # immutable-by-convention enum-order array for the lifetime of the dispatcher class.
@@ -1218,7 +1283,7 @@ dispatcher = replace_once(
                jobBytes = MeshJobCodec.encode(snapshot);
                tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);""",
     """               blockEntityPositions = snapshot.blockEntityPositions;
-               tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);
+               tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette, snapshot.blockStatePaletteCount);
                jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;""",
     "check model-table coverage before allocating a worker job blob",
 )
@@ -1399,6 +1464,12 @@ section_snapshot = replace_once(
     "public int[][] sparseTintValues;",
     "public int[][] sparseTintValues;\n\t/** Active value count for each sparse tint row; backing rows may retain spare capacity. */\n\tpublic int[] sparseTintValueCounts;",
     "add active sparse tint row counts",
+)
+section_snapshot = replace_once(
+    section_snapshot,
+    "public int[] blockStatePalette;",
+    "public int[] blockStatePalette;\n\t/** Number of valid IDs in the reusable palette backing array. */\n\tpublic int blockStatePaletteCount;",
+    "add active block-state palette prefix length",
 )
 write(section_snapshot_rel, section_snapshot)
 
@@ -1804,6 +1875,24 @@ snapshot_builder = replace_once(
     "reuse retained tint buffers and keep them for empty rows",
 )
 
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "s.blockStatePalette = null;",
+    "s.blockStatePalette = null;\n\t\t\ts.blockStatePaletteCount = 0;",
+    "clear palette prefix before scratch reuse",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "snapshot.blockStatePalette = null;",
+    "snapshot.blockStatePalette = null;\n\t\tsnapshot.blockStatePaletteCount = 0;",
+    "drop snapshot palette alias before returning scratch to pool",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "s.blockStatePalette = paletteList.toIntArray();",
+    "s.blockStatePalette = paletteList.elements();\n\t\ts.blockStatePaletteCount = paletteList.size();",
+    "reuse retained palette backing array instead of copying each snapshot",
+)
 write(snapshot_builder_rel, snapshot_builder)
 
 # Compile/run the exact production counter and exercise duplicate/random marks over all four rows.
@@ -1842,6 +1931,19 @@ with tempfile.TemporaryDirectory(prefix="sparse-tint-row-buffer-") as temp_dir:
         check=True,
     )
 print("V38-AQ sparse tint row reuse and active-prefix serialization regression passed.")
+
+# Compile/run exact palette-prefix encoding equivalence against reusable backing arrays.
+palette_prefix_test_rel = "tools/v37-gpu-upload-budget-tests/PalettePrefixTest.java"
+palette_prefix_test = (engine_source_dir / "PalettePrefixTest.java").read_text()
+write(palette_prefix_test_rel, palette_prefix_test)
+with tempfile.TemporaryDirectory(prefix="palette-prefix-") as temp_dir:
+    palette_prefix_test_path = ROOT / palette_prefix_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(palette_prefix_test_path)],
+        check=True,
+    )
+    subprocess.run(["java", "-cp", temp_dir, "PalettePrefixTest"], check=True)
+print("V38-AR reusable palette active-prefix encoding regression passed.")
 
 # Compile/run the exact tint-mask idempotence equivalence test.
 tint_mask_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskIdempotenceTest.java"
@@ -2428,6 +2530,7 @@ uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
+mesh_worker_runtime = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerRuntime.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
 tint_mask_reader = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueReader.java").read_text()
@@ -2524,7 +2627,7 @@ assert "Arrays.fill(row, -1);" in tint_mask_reader, "sparse decoding must initia
 assert "Integer.numberOfTrailingZeros(bits)" in tint_mask_reader and "bits &= bits - 1;" in tint_mask_reader, "sparse decoding must visit set bits only"
 assert "TINT_RESOLVER_COUNT = 4" in section_snapshot, "scalar tint-count storage requires exactly four resolver rows"
 assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
-coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
+coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette, snapshot.blockStatePaletteCount);")
 job_encode = dispatcher.index("jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;")
 assert coverage_check < job_encode, "table coverage must be established before allocating the encoded job blob"
 assert "jobBytes = MeshJobCodec.encode(snapshot);" not in dispatcher, "unconditional snapshot serialization remains on inline fallback path"
@@ -2579,8 +2682,16 @@ assert "int id = lastPaletteId;" in snapshot_builder, "snapshot cell must use ca
 assert "boolean lastPaletteStateIsAir = true;" in snapshot_builder, "snapshot builder must initialize cached air-state flag"
 assert "lastPaletteStateIsAir = state.isAir();" in snapshot_builder, "air state must refresh on palette identity changes"
 snapshot_scan_start = snapshot_builder.index("int cell = 0;")
-snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.toIntArray();", snapshot_scan_start)
+snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.elements();", snapshot_scan_start)
 snapshot_scan = snapshot_builder[snapshot_scan_start:snapshot_scan_end]
+assert "s.blockStatePaletteCount = paletteList.size();" in snapshot_builder, "snapshot must publish the active palette prefix"
+assert "paletteList.toIntArray()" not in snapshot_builder, "per-snapshot palette array copy remains"
+assert "s.blockStatePaletteCount = 0;" in snapshot_builder and "snapshot.blockStatePaletteCount = 0;" in snapshot_builder, "palette view must be cleared on prepare and release"
+assert "int p = s.blockStatePaletteCount;" in mesh_job_codec, "codec must use the active palette count"
+assert "s.blockStatePaletteCount = p;" in mesh_job_codec, "decoder must set the exact worker palette count"
+assert "ensureTableCoverage(final int[] paletteIds, final int paletteCount)" in mesh_worker_runtime, "model table coverage must accept active palette count"
+assert "for (int i = 0; i < paletteCount; ++i)" in mesh_worker_runtime, "table coverage must ignore unused palette capacity"
+assert "this.activePaletteLength = paletteCount;" in worker_region, "worker region must load only active palette IDs"
 block_pos = (root / "game/src/main/java/net/minecraft/core/BlockPos.java").read_text()
 assert "public static final int PACKED_HORIZONTAL_LENGTH = 1 + Mth.log2(Mth.smallestEncompassingPowerOfTwo(30000000));" in block_pos, "BlockPos horizontal packed width changed"
 assert "public static final int PACKED_Y_LENGTH = 64 - 2 * PACKED_HORIZONTAL_LENGTH;" in block_pos, "BlockPos Y packed width changed"
@@ -2827,4 +2938,5 @@ print("V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil ma
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
 print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
 print("V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool.")
+print("V38-AR SectionSnapshotBuilder reuses its palette backing array and sends only the active ID prefix.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")

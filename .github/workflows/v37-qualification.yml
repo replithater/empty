@@ -20,6 +20,7 @@ on:
       - main
       - engine/skip-bufferbuilder-noop-vertex-finalization
       - engine/incremental-tint-mask-counts
+      - engine/reuse-sparse-tint-row-capacity
     paths:
       - ".github/workflows/v37-qualification.yml"
       - ".github/workflows/patch-v37-inline-epk.py"
