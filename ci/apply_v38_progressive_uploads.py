@@ -1380,15 +1380,23 @@ snapshot_builder = replace_once(
     """if (state != lastPaletteState) {
 				lastPaletteState = state;
 				lastPaletteId = Block.getId(state);
+				lastPaletteStateIsAir = state.isAir();
 			}
 			int id = lastPaletteId;""",
     "reuse palette ID across contiguous identical block states",
 )
 snapshot_builder = replace_once(
     snapshot_builder,
+    "if (!state.isAir() && x > 0 && x < 17 && y > 0 && y < 17 && z > 0 && z < 17) {",
+    "if (!lastPaletteStateIsAir && x > 0 && x < 17 && y > 0 && y < 17 && z > 0 && z < 17) {",
+    "use cached air-state flag in center snapshot branch",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
     "int cell = 0;",
     """BlockState lastPaletteState = null;
 		int lastPaletteId = 0;
+		boolean lastPaletteStateIsAir = true;
 		BlockState lastTintState = null;
 		List<BlockTintSource> lastTintSources = java.util.Collections.emptyList();
 		int cell = 0;""",
@@ -2087,6 +2095,13 @@ assert "BlockState lastPaletteState = null;" in snapshot_builder, "snapshot buil
 assert "if (state != lastPaletteState)" in snapshot_builder, "palette ID cache must key by block-state identity"
 assert "lastPaletteId = Block.getId(state);" in snapshot_builder, "global block ID must refresh on state identity changes"
 assert "int id = lastPaletteId;" in snapshot_builder, "snapshot cell must use cached global block ID"
+assert "boolean lastPaletteStateIsAir = true;" in snapshot_builder, "snapshot builder must initialize cached air-state flag"
+assert "lastPaletteStateIsAir = state.isAir();" in snapshot_builder, "air state must refresh on palette identity changes"
+snapshot_scan_start = snapshot_builder.index("int cell = 0;")
+snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.toIntArray();", snapshot_scan_start)
+snapshot_scan = snapshot_builder[snapshot_scan_start:snapshot_scan_end]
+assert "if (!lastPaletteStateIsAir && x > 0" in snapshot_scan, "center cell predicate must use cached air-state flag"
+assert "state.isAir()" not in snapshot_scan, "per-cell isAir call remains in snapshot loop"
 assert "int id = Block.getId(state);" not in snapshot_builder, "per-cell global block ID lookup remains"
 assert "BlockState lastTintState = null;" in snapshot_builder, "snapshot builder must initialize its tint-state identity cache"
 assert "if (state != lastTintState)" in snapshot_builder, "tint source cache must key by block-state identity"
@@ -2125,6 +2140,7 @@ print("V38 packed-light nibble overwrite path applied; redundant scratch clears 
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")
 print("V38 per-state tint metadata cache applied; resolver rows and offsets are precomputed on state changes.")
 print("V38-Z SectionSnapshotBuilder caches Block.getId across contiguous identical BlockState identities.")
+print("V38-AA SectionSnapshotBuilder caches isAir alongside Block.getId across contiguous identical BlockState identities.")
 print("V38-H consecutive block-state tint-source cache applied.")
 print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
