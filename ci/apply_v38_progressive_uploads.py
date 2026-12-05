@@ -1376,8 +1376,20 @@ snapshot_builder = replace_once(
 )
 snapshot_builder = replace_once(
     snapshot_builder,
+    "int id = Block.getId(state);",
+    """if (state != lastPaletteState) {
+				lastPaletteState = state;
+				lastPaletteId = Block.getId(state);
+			}
+			int id = lastPaletteId;""",
+    "reuse palette ID across contiguous identical block states",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
     "int cell = 0;",
-    """BlockState lastTintState = null;
+    """BlockState lastPaletteState = null;
+		int lastPaletteId = 0;
+		BlockState lastTintState = null;
 		List<BlockTintSource> lastTintSources = java.util.Collections.emptyList();
 		int cell = 0;""",
     "create one-entry tint-source identity cache",
@@ -1524,6 +1536,12 @@ with tempfile.TemporaryDirectory(prefix="tint-mask-idempotence-") as temp_dir:
     )
 
 write(snapshot_builder_rel, snapshot_builder)
+
+# Compile/run block-state identity-run palette ID cache test.
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_block_state_id_run_cache.py")],
+    check=True,
+)
 
 # Compile/run tint-source list identity and resolver/offset metadata cache regressions.
 subprocess.run(["python3", str(Path(__file__).resolve().parent / "test_v38_tint_source_cache.py")], check=True)
@@ -2065,6 +2083,11 @@ assert not re.search(r"\b(?:this\.)?biomeQuartIds\s*\[[^\]]+\]\s*(?:=|\+=|\|=|&=
 assert "Arrays.fill(this.sparseTints" not in snapshot_builder, "sparse tint references should not be cleared twice"
 assert "Arrays.fill(scratch.sparseTints, null)" in snapshot_builder, "release must clear sparse tint references before pooling scratch"
 assert "sparseTints[r] = captureTintValues" in snapshot_builder, "every sparse tint row must be overwritten during build"
+assert "BlockState lastPaletteState = null;" in snapshot_builder, "snapshot builder must initialize its palette ID identity cache"
+assert "if (state != lastPaletteState)" in snapshot_builder, "palette ID cache must key by block-state identity"
+assert "lastPaletteId = Block.getId(state);" in snapshot_builder, "global block ID must refresh on state identity changes"
+assert "int id = lastPaletteId;" in snapshot_builder, "snapshot cell must use cached global block ID"
+assert "int id = Block.getId(state);" not in snapshot_builder, "per-cell global block ID lookup remains"
 assert "BlockState lastTintState = null;" in snapshot_builder, "snapshot builder must initialize its tint-state identity cache"
 assert "if (state != lastTintState)" in snapshot_builder, "tint source cache must key by block-state identity"
 assert "lastTintSources = blockColors.getTintSources(state);" in snapshot_builder, "tint source lookup must happen only on identity cache misses"
@@ -2101,6 +2124,7 @@ print("V38 progressive GPU uploads, bounded worker-result fairness, and per-aren
 print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")
 print("V38 per-state tint metadata cache applied; resolver rows and offsets are precomputed on state changes.")
+print("V38-Z SectionSnapshotBuilder caches Block.getId across contiguous identical BlockState identities.")
 print("V38-H consecutive block-state tint-source cache applied.")
 print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
