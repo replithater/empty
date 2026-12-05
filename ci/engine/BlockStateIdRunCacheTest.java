@@ -2,13 +2,51 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 public final class BlockStateIdRunCacheTest {
+   private static final class PaletteMap {
+      final int[] ids = new int[8];
+      final int[] indices = new int[8];
+      int size;
+      int lookups;
+
+      int get(int id) {
+         ++lookups;
+         for (int i = 0; i < size; ++i) {
+            if (ids[i] == id) return indices[i];
+         }
+         return -1;
+      }
+
+      void put(int id, int index) {
+         for (int i = 0; i < size; ++i) {
+            if (ids[i] == id) {
+               indices[i] = index;
+               return;
+            }
+         }
+         if (size >= ids.length) throw new AssertionError("palette test map capacity exceeded");
+         ids[size] = id;
+         indices[size] = index;
+         ++size;
+      }
+   }
+
    private static final class Results {
       final int[] ids;
       final boolean[] air;
+      final int[] paletteIndices;
+      final int[] paletteIds;
+      int paletteSize;
 
       Results(int size) {
          this.ids = new int[size];
          this.air = new boolean[size];
+         this.paletteIndices = new int[size];
+         this.paletteIds = new int[8];
+      }
+
+      void capturePalette(PaletteMap map) {
+         this.paletteSize = map.size;
+         System.arraycopy(map.ids, 0, this.paletteIds, 0, map.size);
       }
    }
 
@@ -16,19 +54,29 @@ public final class BlockStateIdRunCacheTest {
       if (!condition) throw new AssertionError(message);
    }
 
-   private static Results buildReference(BlockState[] states) {
+   private static Results buildReference(BlockState[] states, PaletteMap paletteMap) {
       Results result = new Results(states.length);
       for (int i = 0; i < states.length; ++i) {
-         result.ids[i] = Block.getId(states[i]);
-         result.air[i] = states[i].isAir();
+         BlockState state = states[i];
+         int id = Block.getId(state);
+         result.ids[i] = id;
+         result.air[i] = state.isAir();
+         int paletteIndex = paletteMap.get(id);
+         if (paletteIndex < 0) {
+            paletteIndex = paletteMap.size;
+            paletteMap.put(id, paletteIndex);
+         }
+         result.paletteIndices[i] = paletteIndex;
       }
+      result.capturePalette(paletteMap);
       return result;
    }
 
-   private static Results buildCached(BlockState[] states) {
+   private static Results buildCached(BlockState[] states, PaletteMap paletteMap) {
       Results result = new Results(states.length);
       BlockState lastState = null;
       int lastId = 0;
+      int lastPaletteIndex = -1;
       boolean lastStateIsAir = true;
       for (int i = 0; i < states.length; ++i) {
          BlockState state = states[i];
@@ -36,10 +84,17 @@ public final class BlockStateIdRunCacheTest {
             lastState = state;
             lastId = Block.getId(state);
             lastStateIsAir = state.isAir();
+            lastPaletteIndex = paletteMap.get(lastId);
+            if (lastPaletteIndex < 0) {
+               lastPaletteIndex = paletteMap.size;
+               paletteMap.put(lastId, lastPaletteIndex);
+            }
          }
          result.ids[i] = lastId;
          result.air[i] = lastStateIsAir;
+         result.paletteIndices[i] = lastPaletteIndex;
       }
+      result.capturePalette(paletteMap);
       return result;
    }
 
@@ -51,6 +106,8 @@ public final class BlockStateIdRunCacheTest {
       BlockState distinctStoneObject = new BlockState(1, false);
 
       // Long contiguous runs dominate typical same-material terrain scan rows.
+      // The final state is a distinct object with the same global ID as stone;
+      // it must reuse the existing palette slot without aliasing its identity run.
       BlockState[] states = new BlockState[18 * 18 * 18];
       int cursor = 0;
       BlockState[] pattern = {stone, dirt, dirt, dirt, grass, grass, air, stone, distinctStoneObject};
@@ -66,50 +123,70 @@ public final class BlockStateIdRunCacheTest {
          ++run;
       }
 
+      PaletteMap referencePalette = new PaletteMap();
       Block.resetLookupCalls();
       BlockState.resetAirChecks();
-      Results expected = buildReference(states);
+      Results expected = buildReference(states, referencePalette);
       int referenceLookups = Block.lookupCalls();
       int referenceAirChecks = BlockState.airChecks();
+      int referencePaletteLookups = referencePalette.lookups;
 
+      PaletteMap cachedPalette = new PaletteMap();
       Block.resetLookupCalls();
       BlockState.resetAirChecks();
-      Results actual = buildCached(states);
+      Results actual = buildCached(states, cachedPalette);
       int cachedLookups = Block.lookupCalls();
       int cachedAirChecks = BlockState.airChecks();
+      int cachedPaletteLookups = cachedPalette.lookups;
 
       check(java.util.Arrays.equals(actual.ids, expected.ids),
          "cached palette IDs must exactly match per-cell Block.getId results");
       check(java.util.Arrays.equals(actual.air, expected.air),
          "cached air-state flags must exactly match per-cell isAir results");
+      check(java.util.Arrays.equals(actual.paletteIndices, expected.paletteIndices),
+         "cached palette indices must exactly match per-cell palette map results");
+      check(actual.paletteSize == expected.paletteSize
+         && java.util.Arrays.equals(actual.paletteIds, expected.paletteIds),
+         "cached palette contents and insertion order must match the reference");
 
       int identityRuns = 0;
       BlockState previous = null;
-      for (BlockState state : states) {
+      int stonePaletteIndex = -1;
+      int distinctStonePaletteIndex = -1;
+      for (int i = 0; i < states.length; ++i) {
+         BlockState state = states[i];
          if (state != previous) {
             ++identityRuns;
             previous = state;
          }
+         if (state == stone) stonePaletteIndex = actual.paletteIndices[i];
+         if (state == distinctStoneObject) distinctStonePaletteIndex = actual.paletteIndices[i];
       }
 
       check(referenceLookups == states.length,
          "reference performs one Block.getId lookup per volume cell");
       check(referenceAirChecks == states.length,
          "reference performs one isAir lookup per volume cell");
+      check(referencePaletteLookups == states.length,
+         "reference performs one palette map lookup per volume cell");
       check(cachedLookups == identityRuns,
          "cached Block.getId lookup count follows contiguous identity runs");
       check(cachedAirChecks == identityRuns,
          "cached isAir lookup count follows contiguous identity runs");
-      check(cachedLookups < referenceLookups && cachedAirChecks < referenceAirChecks,
-         "repeated-state input must reduce both lookup counts");
-
-      // Distinct objects with equal IDs remain distinct identity runs.
+      check(cachedPaletteLookups == identityRuns,
+         "cached palette map lookup count follows contiguous identity runs");
+      check(cachedLookups < referenceLookups && cachedAirChecks < referenceAirChecks
+         && cachedPaletteLookups < referencePaletteLookups,
+         "repeated-state input must reduce all three lookup counts");
       check(stone != distinctStoneObject && Block.getId(stone) == Block.getId(distinctStoneObject),
          "equal-ID state instances remain distinct identities");
+      check(stonePaletteIndex >= 0 && stonePaletteIndex == distinctStonePaletteIndex,
+         "different state instances with the same global ID must share one palette index");
 
       System.out.println("BlockStateIdRunCacheTest PASS cells=" + states.length
          + " identityRuns=" + identityRuns + " cachedIdLookups=" + cachedLookups
          + " referenceIdLookups=" + referenceLookups + " cachedAirChecks=" + cachedAirChecks
-         + " referenceAirChecks=" + referenceAirChecks);
+         + " referenceAirChecks=" + referenceAirChecks + " cachedPaletteLookups="
+         + cachedPaletteLookups + " referencePaletteLookups=" + referencePaletteLookups);
    }
 }
