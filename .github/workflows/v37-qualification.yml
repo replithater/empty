@@ -44,7 +44,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: v37-qualification-${{ github.ref }}
+  group: v37-qualification-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
