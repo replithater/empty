@@ -276,14 +276,14 @@ function toPairedCsv(pairs) {
   ];
   const csvValue = item => {
     const raw = item === null || item === undefined ? '' : String(item);
-    return /[",\\n]/.test(raw) ? '"' + raw.replace(/"/g, '""') + '"' : raw;
+    return /[",\n]/.test(raw) ? '"' + raw.replace(/"/g, '""') + '"' : raw;
   };
   const get = (pair, field) => field.split('.').reduce((current, key) =>
     current == null ? undefined : current[key], pair);
   return [
     fields.join(','),
     ...pairs.map(pair => fields.map(field => csvValue(get(pair, field))).join(','))
-  ].join('\\n') + '\\n';
+  ].join('\n') + '\n';
 }
 
 async function getFrameSamples(page) {
