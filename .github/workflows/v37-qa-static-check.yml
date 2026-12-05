@@ -59,6 +59,12 @@ jobs:
           python3 -m py_compile ci/test_v38_tint_source_cache.py
           python3 ci/test_v38_tint_source_cache.py
 
+      - name: Compile and run V38 snapshot block-state ID run-cache regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_block_state_id_run_cache.py
+          python3 ci/test_v38_block_state_id_run_cache.py
+
       - name: Compile and run V38 incremental tint-cell coordinate regression
         run: |
           set -euo pipefail
@@ -127,6 +133,7 @@ jobs:
           grep -Fq "MeshResultInstallPolicyTest PASS" ci/engine/WorkerResultInstallPolicyTest.java
           grep -Fq "PackedLightNibblesTest PASS" ci/engine/PackedLightNibblesTest.java
           grep -Fq "TintSourceMetadataCacheTest PASS" ci/engine/TintSourceMetadataCacheTest.java
+          grep -Fq "BlockStateIdRunCacheTest PASS" ci/engine/BlockStateIdRunCacheTest.java
           grep -Fq "TintSourceIdentityCacheTest PASS" ci/engine/TintSourceIdentityCacheTest.java
           grep -Fq "TintCellCursorTest PASS" ci/engine/TintCellCursorTest.java
           grep -Fq "MeshSortIndexWriterTest PASS" ci/engine/MeshSortIndexWriterTest.java
