@@ -1176,9 +1176,26 @@ mesh_job_codec = replace_once(
 \t\t\tfor (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i) {
 \t\t\t\trow[i] = (mask[i >> 3] & (1 << (i & 7))) != 0 ? buf.getInt() : -1;
 \t\t\t}""",
-    """\t\t\tint[] row = new int[SectionSnapshot.TINT_CELLS];
-\t\t\tTintMaskValueReader.readPresentValues(buf, mask, row, valueCount, SectionSnapshot.TINT_CELLS);""",
-    "decode sparse tint rows by density-aware mask iteration",
+    """\t\t\tTintMaskValueRow row = TintMaskValueRow.readPresentValues(buf, mask, valueCount, SectionSnapshot.TINT_CELLS);""",
+    "decode sparse rows into compact worker tint row views",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "int[][] tints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];",
+    "TintMaskValueRow[] tintValueRows = new TintMaskValueRow[SectionSnapshot.TINT_RESOLVER_COUNT];",
+    "replace worker tint dense row matrix with row view array",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "tints[r] = row;",
+    "tintValueRows[r] = row;",
+    "store decoded compact tint row view",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "s.tintMask = tintMask;\n\t\ts.tints = tints;",
+    "s.tintMask = tintMask;\n\t\ts.tintValueRows = tintValueRows;\n\t\ts.tints = null;",
+    "retain row views and drop dense tint matrix",
 )
 mesh_job_codec = replace_once(
     mesh_job_codec,
