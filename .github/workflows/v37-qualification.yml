@@ -204,7 +204,6 @@ jobs:
       - name: Save verified official 26.2 audio object cache
         continue-on-error: true
         if: always() && steps.prepare-v37-audio.outcome == 'success' && steps.restore-v37-audio-objects.outputs.cache-hit != 'true' && hashFiles('handoff/V37-26.2-Handoff-20261202/SOURCE/project/.ci-audio/object-cache/**/*') != ''
-        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: handoff/V37-26.2-Handoff-20261202/SOURCE/project/.ci-audio/object-cache
