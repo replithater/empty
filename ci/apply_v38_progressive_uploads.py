@@ -1127,8 +1127,8 @@ section_compiler = replace_once(
 )
 section_compiler = replace_once(
     section_compiler,
-    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);\n                BlockState blockState =",
-    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);\n                workerPaletteCell += CenterPaletteCellCursor.X_STRIDE;\n                BlockState blockState =",
+    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);",
+    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);\n                workerPaletteCell += CenterPaletteCellCursor.X_STRIDE;",
     "advance the worker palette X cell cursor in the inner loop body",
 )
 write(section_compiler_rel, section_compiler)
