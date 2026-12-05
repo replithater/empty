@@ -107,6 +107,12 @@ jobs:
           python3 -m py_compile ci/test_v38_section_center_index.py
           python3 ci/test_v38_section_center_index.py
 
+      - name: Verify worker snapshot array views overlay
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_worker_snapshot_array_views.py
+          python3 ci/test_v38_worker_snapshot_array_views.py
+
       - name: Compile and run V38 BufferBuilder vertex-boundary regression
         run: |
           set -euo pipefail
