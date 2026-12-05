@@ -1673,6 +1673,87 @@ snapshot_builder = replace_once(
     "remove redundant conditional around idempotent tint bit write",
 )
 
+# V38-AP: maintain exact tint-mask populations while setting unique bits. This
+# avoids four unconditional 729-byte popcount passes after each 18-cube snapshot.
+tint_counter_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskCounter.java"
+tint_counter_source = (engine_source_dir / "TintMaskCounter.java").read_text()
+write(tint_counter_rel, tint_counter_source)
+
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "final TintCellCursor tintCellCursor = new TintCellCursor();",
+    "final TintCellCursor tintCellCursor = new TintCellCursor();\n\t\tfinal int[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];",
+    "add four pooled tint population counters",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "+ 4 * Long.BYTES;",
+    "+ 4 * Long.BYTES + SectionSnapshot.TINT_RESOLVER_COUNT * Integer.BYTES;",
+    "include pooled tint counters in scratch byte accounting",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "this.paletteMap.clear();",
+    "Arrays.fill(this.tintCounts, 0);\n\t\t\tthis.paletteMap.clear();",
+    "reset pooled tint counters before each snapshot",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "markTintCell(tintMask[row], tintCell);",
+    "if (TintMaskCounter.mark(tintMask[row], tintCell)) {\n\t\t\t\t\t\t\t\t\t\t++scratch.tintCounts[row];\n\t\t\t\t\t\t\t\t\t}",
+    "count a tint cell only when its mask bit transitions from zero to one",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "\t\tprivate static void markTintCell(final byte[] mask, final int cell) {\n\t\t\tint byteIndex = cell >> 3;\n\t\t\tint bit = 1 << (cell & 7);\n\t\t\tmask[byteIndex] |= (byte) bit;\n\t\t}",
+    "",
+    "remove obsolete unconditional mask marker",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor)",
+    "captureTintValues(tintMask[r], scratch.tintCounts[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor)",
+    "pass counted tint population into capture",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "static int[] captureTintValues(final byte[] mask, final BlockAndTintGetter region,",
+    "static int[] captureTintValues(final byte[] mask, final int count, final BlockAndTintGetter region,",
+    "accept pre-counted tint population",
+)
+snapshot_builder, tint_recount_removed = re.subn(
+    r"\t\tint count = 0;\n\t\tfor \(int i = 0; i < mask\.length; \+\+i\) \{\n\t\t\tcount \+= Integer\.bitCount\(mask\[i\] & 0xFF\);\n\t\t\}\n",
+    "",
+    snapshot_builder,
+    count=1,
+)
+if tint_recount_removed != 1:
+    raise SystemExit(f"expected one post-scan tint-mask recount to remove, found {tint_recount_removed}")
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "\t\treturn row;",
+    "\t\tif (next != count) {\n\t\t\tthrow new IllegalStateException(\"tint mask population changed during capture: expected \" + count + \", wrote \" + next);\n\t\t}\n\t\treturn row;",
+    "retain an exact count-versus-capture invariant",
+)
+write(snapshot_builder_rel, snapshot_builder)
+
+# Compile/run the exact production counter and exercise duplicate/random marks over all four rows.
+tint_counter_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskCounterTest.java"
+tint_counter_test = (engine_source_dir / "TintMaskCounterTest.java").read_text()
+write(tint_counter_test_rel, tint_counter_test)
+with tempfile.TemporaryDirectory(prefix="tint-mask-counter-") as temp_dir:
+    counter_source_path = ROOT / tint_counter_rel
+    counter_test_path = ROOT / tint_counter_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(counter_source_path), str(counter_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.lax1dude.eaglercraft.v1_8.mesh.TintMaskCounterTest"],
+        check=True,
+    )
+print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
+
 # Compile/run the exact tint-mask idempotence equivalence test.
 tint_mask_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskIdempotenceTest.java"
 tint_mask_test = (engine_source_dir / "TintMaskIdempotenceTest.java").read_text()
@@ -2360,8 +2441,15 @@ assert "jobBytes = MeshJobCodec.encode(snapshot);" not in dispatcher, "unconditi
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
 
-assert "mask[byteIndex] |= (byte) bit;" in snapshot_builder, "tint mask must use idempotent unconditional bit OR"
-assert "if ((mask[byteIndex] & bit) == 0)" not in snapshot_builder, "redundant tint mask bit test remains"
+assert "TintMaskCounter.mark(tintMask[row], tintCell)" in snapshot_builder, "snapshot builder must count newly-set tint mask bits"
+assert "++scratch.tintCounts[row]" in snapshot_builder, "snapshot builder must increment a row counter only for new bits"
+assert "Arrays.fill(this.tintCounts, 0)" in snapshot_builder, "pooled tint counters must reset before each snapshot"
+assert "scratch.tintCounts[r]" in snapshot_builder, "sparse tint capture must use the incremental row population"
+capture_start = snapshot_builder.index("static int[] captureTintValues(")
+capture_end = snapshot_builder.index("\n\t}", capture_start) + 3
+capture_method = snapshot_builder[capture_start:capture_end]
+assert "Integer.bitCount" not in capture_method, "post-scan tint-mask population recount remains"
+assert "next != count" in capture_method, "captured tint value count must match the tracked mask population"
 x_loop = snapshot_builder.index("for (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x)")
 x_value = snapshot_builder.index("int blockX = volOriginX + x;", x_loop)
 y_loop = snapshot_builder.index("for (int y = 0; y < SectionSnapshot.VOLUME_DIM; ++y)", x_loop)
@@ -2644,5 +2732,5 @@ print("V38-X SectionRenderDispatcher reuses one static ChunkSectionLayer values 
 print("V38-Y worker result installation iterates map keys and performs direct value lookup without Map.Entry wrappers.")
 print("V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map without boxed job IDs.")
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
-print("V38-Q tint mask uses unconditional idempotent byte OR without a per-cell branch.")
+print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")

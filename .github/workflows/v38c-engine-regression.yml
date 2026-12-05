@@ -1,4 +1,4 @@
-name: V38-C per-arena staged upload regression
+name: V38 renderer and worker hot-path regression
 
 on:
   push:
@@ -58,7 +58,7 @@ concurrency:
 
 jobs:
   regression:
-    name: Apply V38 overlays and verify per-arena upload fairness
+    name: Apply V38 overlays and verify renderer/worker regressions
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -118,7 +118,8 @@ jobs:
           grep -Fq "VolumeCellBoundsTest PASS comparisons=205595 oldPredicateEquivalent=true" engine-results/v38-overlay.log
           grep -Fq "V38-P worker volume and tint lookups combine the negative coordinate checks" engine-results/v38-overlay.log
           grep -Fq "TintMaskIdempotenceTest PASS cells=5832 writes=71328 comparisons=192" engine-results/v38-overlay.log
-          grep -Fq "V38-Q tint mask uses unconditional idempotent byte OR" engine-results/v38-overlay.log
+          grep -Fq "TintMaskCounterTest PASS rows=4 cells=5832 repeatedAndRandomWrites=true exactCounts=true" engine-results/v38-overlay.log
+          grep -Fq "V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes" engine-results/v38-overlay.log
           grep -Fq "TintMaskValueWriterTest PASS cells=5832 patterns=6 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
           grep -Fq "BufferBuilderVertexBoundaryTest PASS cases=24" engine-results/v38-overlay.log
           grep -Fq "V38-AJ BufferBuilder skips completed non-line endLastVertex no-ops while preserving incomplete validation and line duplication" engine-results/v38-overlay.log
@@ -182,6 +183,7 @@ jobs:
                -o -name "MeshJobCodec.java" \
                -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
+               -o -name "TintMaskCounter.java" \
                -o -name "TintMaskValueWriter.java" \
                -o -name "TintResolverRowCache.java" \
                -o -name "TintMaskValueReader.java" \
