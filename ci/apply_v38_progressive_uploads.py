@@ -849,6 +849,10 @@ worker_region = replace_once(
     worker_region,
     """\tprivate int volOriginZ;""",
     """\tprivate int volOriginZ;
+\tprivate int[] blockStateIndices;
+\tprivate byte[] blockLightNibbles;
+\tprivate byte[] skyLightNibbles;
+\tprivate int[][] tintValues;
 \tprivate static final ColorResolver[] TINT_RESOLVERS = new ColorResolver[] {
 \t\t\tBiomeColors.GRASS_COLOR_RESOLVER,
 \t\t\tBiomeColors.FOLIAGE_COLOR_RESOLVER,
@@ -864,6 +868,10 @@ worker_region = replace_once(
 \t\tint[] palette = snap.blockStatePalette;""",
     """\t\tthis.snap = snap;
 \t\tthis.tintResolverRowCache.reset();
+\t\tthis.blockStateIndices = snap.blockStateIndices;
+\t\tthis.blockLightNibbles = snap.blockLightNibbles;
+\t\tthis.skyLightNibbles = snap.skyLightNibbles;
+\t\tthis.tintValues = snap.tints;
 \t\tint[] palette = snap.blockStatePalette;""",
     "reset resolver cache when loading next worker snapshot",
 )
@@ -873,7 +881,11 @@ worker_region = replace_once(
 \t\tthis.cardinal = null;""",
     """\t\tthis.snap = null;
 \t\tthis.cardinal = null;
-\t\tthis.tintResolverRowCache.reset();""",
+\t\tthis.tintResolverRowCache.reset();
+\t\tthis.blockStateIndices = null;
+\t\tthis.blockLightNibbles = null;
+\t\tthis.skyLightNibbles = null;
+\t\tthis.tintValues = null;""",
     "release cached resolver reference when clearing worker region",
 )
 worker_region = replace_once(
@@ -902,6 +914,13 @@ worker_region = replace_once(
     "",
     "remove repeated resolver identity comparison chain",
 )
+
+# V38-AN: bind snapshot arrays once at load rather than repeatedly walking
+# WorkerRenderSectionRegion.snap for each center-state, light, and tint lookup.
+worker_region = worker_region.replace("this.snap.blockStateIndices", "this.blockStateIndices")
+worker_region = worker_region.replace("this.snap.blockLightNibbles", "this.blockLightNibbles")
+worker_region = worker_region.replace("this.snap.skyLightNibbles", "this.skyLightNibbles")
+worker_region = worker_region.replace("this.snap.tints", "this.tintValues")
 write(worker_region_rel, worker_region)
 
 # Compile/run resolver row identity, unknown resolver, and lifecycle reset checks.
@@ -2323,6 +2342,22 @@ assert "IntConsumer" not in mesh_data, "per-index consumer lambda remains"
 assert "if ((x | y | z) < 0 || x >= SectionSnapshot.VOLUME_DIM" in worker_region, "worker volume lookup must combine negative coordinate checks"
 assert "if ((rx | ry | rz) < 0 || rx >= SectionSnapshot.TINT_DIM" in worker_region, "worker tint lookup must combine negative coordinate checks"
 assert "private final TintResolverRowCache tintResolverRowCache = new TintResolverRowCache();" in worker_region, "worker region must own a reusable resolver identity cache"
+assert "private int[] blockStateIndices;" in worker_region, "worker region must cache snapshot block-state indices"
+assert "private byte[] blockLightNibbles;" in worker_region, "worker region must cache snapshot block-light bytes"
+assert "private byte[] skyLightNibbles;" in worker_region, "worker region must cache snapshot sky-light bytes"
+assert "private int[][] tintValues;" in worker_region, "worker region must cache the snapshot tint table"
+assert "this.blockStateIndices = snap.blockStateIndices;" in worker_region, "block-state indices must bind on snapshot load"
+assert "this.blockLightNibbles = snap.blockLightNibbles;" in worker_region, "block-light bytes must bind on snapshot load"
+assert "this.skyLightNibbles = snap.skyLightNibbles;" in worker_region, "sky-light bytes must bind on snapshot load"
+assert "this.tintValues = snap.tints;" in worker_region, "tint table must bind on snapshot load"
+assert "this.blockStateIndices = null;" in worker_region, "clear must release cached block-state indices"
+assert "this.blockLightNibbles = null;" in worker_region, "clear must release cached block-light bytes"
+assert "this.skyLightNibbles = null;" in worker_region, "clear must release cached sky-light bytes"
+assert "this.tintValues = null;" in worker_region, "clear must release cached tint rows"
+assert "this.snap.blockStateIndices" not in worker_region, "state lookup still dereferences snapshot array field"
+assert "this.snap.blockLightNibbles" not in worker_region, "block-light lookup still dereferences snapshot array field"
+assert "this.snap.skyLightNibbles" not in worker_region, "sky-light lookup still dereferences snapshot array field"
+assert "this.snap.tints" not in worker_region, "tint lookup still dereferences snapshot array field"
 assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS)" in worker_region, "worker tint lookup must use cached resolver rows"
 assert "this.tintResolverRowCache.reset();" in worker_region, "worker resolver cache must reset on load and clear"
 assert "private static int resolverRow(" not in worker_region, "old four-way resolver identity chain remains"
@@ -2644,6 +2679,7 @@ with tempfile.TemporaryDirectory(prefix="vertex-scatter-upload-policy-") as temp
     )
 print("V38-AL StagedVertexBuffer uploads one vertex slice directly with one GPU write and retains the multi-slice packed fallback.")
 print("V38-AM worker center-palette lookups reuse section origins precomputed during snapshot load.")
+print("V38-AN worker region binds snapshot index, light, and tint arrays once per load and releases them on clear.")
 
 print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
 print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
