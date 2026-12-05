@@ -1639,6 +1639,12 @@ assert "SparseTintRowBuffer.ensureCapacity(reusableRow, count)" in snapshot_buil
 assert "Arrays.fill(scratch.sparseTints, null)" not in snapshot_builder, "sparse tint capacity must remain pooled"
 assert "sparseTintValueCounts[r]" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text(), "snapshot active-count field is missing"
 assert "sparseTints[r] = captureTintValues" in snapshot_builder, "every sparse tint row must be overwritten during build"
+assert "sparseTintValueCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT]" in snapshot_builder
+assert "countOut[countIndex] = count;" in snapshot_builder, "active tint prefix length must be recorded on each build"
+assert "final int[] reusableRow, final int[] countOut, final int countIndex" in snapshot_builder, "sparse tint capture must accept its reusable row"
+assert "SparseTintRowBuffer.ensureCapacity(reusableRow, count)" in snapshot_builder, "sparse tint row capacity must only grow when needed"
+assert "activeCount != tintCounts[r]" in result_codec and "length < activeCount" in result_codec, "codec must serialize only the active sparse tint prefix"
+assert "sparseTintValueCounts.length != SectionSnapshot.TINT_RESOLVER_COUNT" in result_codec, "codec must validate active-count array shape"
 assert "private int[] blockStateIndices;" in worker_region, "worker region must cache the block-state index array"
 assert "private byte[] blockLightNibbles;" in worker_region, "worker region must cache block-light bytes"
 assert "private byte[] skyLightNibbles;" in worker_region, "worker region must cache sky-light bytes"
