@@ -254,3 +254,13 @@ The baseline cache workflow changes are deliberately conservative: a cold miss r
 - PR #51 qualification #56 built both HTML files and started the renderer A/B, but gameplay step 21 failed. Any A/B output from that run remains diagnostic until a fresh gameplay pass.
 
 **Acceptance:** the CI caches are proven only after one cold run populates them and a second run logs both a verified baseline cache hit and valid SHA-1 object-cache reuse. No real elapsed-time saving or FPS gain is claimed yet.
+
+## 14. Live execution update — 2026-12-05 16:55 UTC
+
+- **PR #56 / cache stack:** latest fast QA #198 passed; latest full V38 engine regression #166 passed. Qualification #91 is still at the combined baseline+optimized standalone build step after a successful baseline-cache restore action. The log endpoint is unavailable while the job is running, so cache-hit state and cache-save completion are not yet confirmed. Qualification #98 was queued on the latest cache/audio-cache code; it must be checked for a valid warm baseline cache hit after #91 saves.
+- **PR #56 cache correctness:** both cache keys now fingerprint their immutable inputs; baseline restore is SHA-256-verified with build fallback; audio objects are revalidated by the existing preparer against asset-index size and SHA-1 before reuse. Both cache saves are non-blocking. The fast regression covers restore/save symmetry, cache-key inputs, step order, failure fallback, audio object integrity and duplicate-key avoidance.
+- **PR #55 / V38-AU:** full engine #159 and fast #191 passed. Paired qualification #90 remains in the build step; no measured allocator time or FPS delta yet.
+- **PR #52 / V38-AS:** current-head engine #148 and fast #180 passed; qualification #79 remains in the paired build step. An older run #57 failed on the non-public release method before the current head and is not current evidence.
+- **PR #51 qualification #56:** gameplay step 21 failed; paired renderer A/B step 22 remained in progress. Do not accept its metrics while gameplay is red.
+
+**No accepted FPS uplift has been measured.** The next performance decision remains gated on a clean gameplay run and a complete 12-pair benchmark summary.
