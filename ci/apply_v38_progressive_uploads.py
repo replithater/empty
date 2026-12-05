@@ -896,6 +896,96 @@ write(mesh_data_rel, mesh_data)
 worker_region_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java"
 worker_region = read(worker_region_rel)
 
+# V38-AX: unify the packed-light and shade-position caches into one bounded
+# primitive-key table while preserving their independent 100-entry FIFO windows.
+block_lighter_cache_rel = "game/src/main/java/net/minecraft/client/renderer/block/BlockModelLighterPositionCache.java"
+block_lighter_cache_source = (engine_source_dir / "BlockModelLighterPositionCache.java").read_text()
+write(block_lighter_cache_rel, block_lighter_cache_source)
+
+block_lighter_rel = "game/src/main/java/net/minecraft/client/renderer/block/BlockModelLighter.java"
+block_lighter = read(block_lighter_rel)
+cache_fields_start = block_lighter.index("private final Long2IntLinkedOpenHashMap colorCache = Util.make")
+cache_enable_start = block_lighter.index("public void enable()", cache_fields_start)
+cache_fields_line_start = block_lighter.rfind("\n", 0, cache_fields_start) + 1
+cache_enable_line_start = block_lighter.rfind("\n", 0, cache_enable_start) + 1
+cache_indentation = block_lighter[cache_fields_line_start:cache_fields_start]
+new_cache_fields = """private final BlockModelLighterPositionCache positionCache = new BlockModelLighterPositionCache();
+private final LightCoordsUtil.BrightnessGetter cachedBrightnessGetter = (level, pos) -> {
+   long key = pos.asLong();
+   int cached = this.positionCache.getPackedBrightness(key);
+   if (cached != BlockModelLighterPositionCache.MISSING_PACKED_BRIGHTNESS) {
+      return cached;
+   }
+
+   int value = LightCoordsUtil.BrightnessGetter.DEFAULT.packedBrightness(level, pos);
+   this.positionCache.putPackedBrightness(key, value);
+   return value;
+};"""
+new_cache_fields = "\n".join(
+    cache_indentation + line if line else ""
+    for line in new_cache_fields.splitlines()
+)
+block_lighter = (
+    block_lighter[:cache_fields_line_start]
+    + new_cache_fields + "\n\n"
+    + block_lighter[cache_enable_line_start:]
+)
+
+def replace_java_method(source, signature, method_body, label):
+    if source.count(signature) != 1:
+        raise SystemExit("expected one " + label + " signature, found " + str(source.count(signature)))
+    method_start = source.index(signature)
+    line_start = source.rfind("\n", 0, method_start) + 1
+    indentation = source[line_start:method_start]
+    opening_brace = source.index("{", method_start)
+    depth = 0
+    method_end = -1
+    for offset in range(opening_brace, len(source)):
+        if source[offset] == "{":
+            depth += 1
+        elif source[offset] == "}":
+            depth -= 1
+            if depth == 0:
+                method_end = offset + 1
+                break
+    if method_end < 0:
+        raise SystemExit("unterminated " + label + " method")
+    replacement_text = "\n".join(indentation + line if line else "" for line in method_body.splitlines())
+    return source[:line_start] + replacement_text + source[method_end:]
+
+block_lighter = replace_java_method(
+    block_lighter,
+    "public void disable() {",
+    """public void disable() {
+   this.enabled = false;
+   this.positionCache.clear();
+}""",
+    "BlockModelLighter.Cache.disable()",
+)
+block_lighter = replace_java_method(
+    block_lighter,
+    "public float getShadeBrightness(final BlockState state, final BlockAndTintGetter level, final BlockPos pos) {",
+    """public float getShadeBrightness(final BlockState state, final BlockAndTintGetter level, final BlockPos pos) {
+   long key = pos.asLong();
+   if (this.enabled) {
+      float cached = this.positionCache.getShadeBrightness(key);
+      if (!Float.isNaN(cached)) {
+         return cached;
+      }
+   }
+
+   float brightness = state.getShadeBrightness(level, pos);
+   if (this.enabled) {
+      this.positionCache.putShadeBrightness(key, brightness);
+   }
+
+   return brightness;
+}""",
+    "BlockModelLighter.Cache.getShadeBrightness()",
+)
+write(block_lighter_rel, block_lighter)
+print("V38-AX BlockModelLighter replaces two linked position maps with one unified 512-slot primitive table and preserves both 100-entry FIFO windows.")
+
 # V38-T: cache resolver identity -> tint row in the reusable worker region. This
 # avoids the four-way identity chain on consecutive calls for the same resolver.
 tint_resolver_cache_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintResolverRowCache.java"
@@ -1248,6 +1338,42 @@ mesh_job_codec = replace_once(
     "fuse tint mask count validation into decode traversal",
 )
 write(mesh_job_codec_rel, mesh_job_codec)
+
+# Compile/run the unified BlockModelLighter position cache against independent 100-entry FIFO references.
+block_lighter_cache_test_rel = "tools/v37-gpu-upload-budget-tests/BlockModelLighterPositionCacheTest.java"
+block_lighter_cache_test = (engine_source_dir / "BlockModelLighterPositionCacheTest.java").read_text()
+write(block_lighter_cache_test_rel, block_lighter_cache_test)
+with tempfile.TemporaryDirectory(prefix="block-model-lighter-cache-") as temp_dir:
+    block_lighter_cache_helper_path = ROOT / block_lighter_cache_rel
+    block_lighter_cache_test_path = ROOT / block_lighter_cache_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(block_lighter_cache_helper_path), str(block_lighter_cache_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.minecraft.client.renderer.block.BlockModelLighterPositionCacheTest"],
+        check=True,
+    )
+print("V38-AX unified BlockModelLighter primitive position cache regression passed.")
+
+# Compile/run unified block-light cache differential test against independent FIFO reference maps.
+block_lighter_cache_test_rel = "tools/v37-gpu-upload-budget-tests/BlockModelLighterPositionCacheTest.java"
+block_lighter_cache_test = (engine_source_dir / "BlockModelLighterPositionCacheTest.java").read_text()
+write(block_lighter_cache_test_rel, block_lighter_cache_test)
+with tempfile.TemporaryDirectory(prefix="block-model-lighter-cache-") as temp_dir:
+    block_lighter_cache_helper_path = ROOT / block_lighter_cache_rel
+    block_lighter_cache_test_path = ROOT / block_lighter_cache_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir,
+         str(block_lighter_cache_helper_path), str(block_lighter_cache_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.minecraft.client.renderer.block.BlockModelLighterPositionCacheTest"],
+        check=True,
+    )
+print("V38-AX unified BlockModelLighter primitive position cache regression passed.")
 
 # Compile/run sparse/dense decode equivalence, partial-tail, and fused count-validation tests.
 subprocess.run(
@@ -2478,6 +2604,8 @@ uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
+block_lighter = (root / "game/src/main/java/net/minecraft/client/renderer/block/BlockModelLighter.java").read_text()
+block_lighter_cache = (root / "game/src/main/java/net/minecraft/client/renderer/block/BlockModelLighterPositionCache.java").read_text()
 worker_fluid_policy = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerFluidLookupPolicy.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 byte_buffer_builder = (root / "game/src/main/java/com/mojang/blaze3d/vertex/ByteBufferBuilder.java").read_text()
@@ -2731,7 +2859,20 @@ release_free_method = uber[release_free_start:release_free_end]
 assert "this.skippedStagedAllocations.clear();" in release_free_method
 assert "this.stagedAllocationCancellationOrder.clear();" in release_free_method, "idle arena cleanup must release matching cancellation tombstones"
 assert "fresh cancellations are not delayed behind old idle-arena tombstones" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "idle cancellation tombstones require an integration regression"
+assert "private final BlockModelLighterPositionCache positionCache = new BlockModelLighterPositionCache();" in block_lighter, "BlockModelLighter must use one primitive position cache"
+assert "this.positionCache.getPackedBrightness(key)" in block_lighter and "this.positionCache.putPackedBrightness(key, value);" in block_lighter, "packed brightness cache must use the unified primitive table"
+assert "this.positionCache.getShadeBrightness(key)" in block_lighter and "this.positionCache.putShadeBrightness(key, brightness);" in block_lighter, "shade brightness cache must use the unified primitive table"
+assert "this.positionCache.clear();" in block_lighter, "unified position cache must clear at the existing per-section disable boundary"
+assert "colorCache" not in block_lighter and "brightnessCache" not in block_lighter, "linked light cache fields must not remain allocated"
+assert "removeFirstInt()" not in block_lighter and "removeFirstFloat()" not in block_lighter, "linked light cache FIFO eviction calls must be removed"
+assert "VALUES_PER_KIND = 100" in block_lighter_cache and "TABLE_CAPACITY = 512" in block_lighter_cache, "unified table must preserve 100-entry per-kind FIFO bounds"
+assert "packedOrder" in block_lighter_cache and "shadeOrder" in block_lighter_cache, "packed and shade FIFO eviction windows must remain independent"
+block_lighter_cache_test = (root / "tools/v37-gpu-upload-budget-tests/BlockModelLighterPositionCacheTest.java").read_text()
+assert "operations == 250_000" in block_lighter_cache_test, "unified cache differential regression must retain 250,000 operations"
+assert "new LinkedHashMap" in block_lighter_cache_test and "putReference(packed" in block_lighter_cache_test and "putReference(shade" in block_lighter_cache_test, "unified cache must be compared against two independent FIFO reference maps"
+assert "independentFifo=true unifiedKeys=true collisions=true tombstones=true clear=true" in block_lighter_cache_test, "unified cache test must retain collision, tombstone and reset coverage"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
+print("V38-AX BlockModelLighter replaces two linked position maps with one unified 512-slot primitive table and preserves both 100-entry FIFO windows.")
 '''
 write(guards_rel, guards)
 

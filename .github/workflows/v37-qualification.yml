@@ -26,6 +26,7 @@ on:
       - engine/bounded-staged-upload-scan-pr44
       - engine/skip-prechecked-center-fluid-lookups
       - ci/gradle-gcs-maven-central-mirror
+      - ci/noncancelling-long-qualification
     paths:
       - ".github/workflows/v37-qualification.yml"
       - ".github/workflows/patch-v37-inline-epk.py"

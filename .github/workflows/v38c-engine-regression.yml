@@ -45,6 +45,7 @@ on:
       - "engine/incremental-packed-xy-row-bases"
       - "engine/single-pack-incremental-position-cursor"
       - "engine/cache-snapshot-palette-index"
+      - "ci/noncancelling-long-qualification"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -135,6 +136,8 @@ jobs:
           grep -Fq "TintResolverRowCacheTest PASS knownRows=4 unknownRows=-1 repeatedIdentity=true reset=true" engine-results/v38-overlay.log
           grep -Fq "V38-T worker region caches tint resolver identity rows" engine-results/v38-overlay.log
           grep -Fq "TintMaskValueReaderTest PASS productionCells=5832 patterns=7 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
+          grep -Fq "BlockModelLighterPositionCacheTest PASS operations=250000 independentFifo=true unifiedKeys=true collisions=true tombstones=true clear=true" engine-results/v38-overlay.log
+          grep -Fq "V38-AX BlockModelLighter replaces two linked position maps with one unified 512-slot primitive table and preserves both 100-entry FIFO windows" engine-results/v38-overlay.log
           grep -Fq "V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration" engine-results/v38-overlay.log
           grep -Fq "V38-W MeshJobCodec validates tint mask counts during decode without a separate pre-count pass" engine-results/v38-overlay.log
           grep -Fq "V38-X SectionRenderDispatcher reuses one static ChunkSectionLayer values array" engine-results/v38-overlay.log
@@ -195,6 +198,7 @@ jobs:
                -o -name "MeshSortIndexWriter.java" \
                -o -name "MeshWorkerRuntime.java" -o -name "WorkerRenderSectionRegion.java" \
                -o -name "BlockPos.java" \
+               -o -name "BlockModelLighter.java" -o -name "BlockModelLighterPositionCache.java" \
                -o -iname "*worker*result*.java" \) \
             -print -exec cp --parents {} engine-results/source/ \;
 
