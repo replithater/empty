@@ -1150,6 +1150,10 @@ tint_mask_reader_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/Ti
 tint_mask_reader_source = (engine_source_dir / "TintMaskValueReader.java").read_text()
 write(tint_mask_reader_rel, tint_mask_reader_source)
 
+tint_mask_value_row_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueRow.java"
+tint_mask_value_row_source = (engine_source_dir / "TintMaskValueRow.java").read_text()
+write(tint_mask_value_row_rel, tint_mask_value_row_source)
+
 mesh_job_codec = read(mesh_job_codec_rel)
 mesh_job_codec = replace_once(
     mesh_job_codec,
@@ -1594,6 +1598,12 @@ write(tint_cursor_rel, tint_cursor_source)
 # V38-AQ: keep the sparse tint-row count separate from retained backing capacity.
 section_snapshot_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java"
 section_snapshot = read(section_snapshot_rel)
+section_snapshot = replace_once(
+    section_snapshot,
+    "public int[][] tints;",
+    "public int[][] tints;\n\t/** Decoded worker tint rows; sparse masks retain compact values and rank metadata. */\n\tpublic TintMaskValueRow[] tintValueRows;",
+    "add compact worker tint row views",
+)
 section_snapshot = replace_once(
     section_snapshot,
     "public int[][] sparseTintValues;",
