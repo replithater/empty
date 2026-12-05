@@ -42,6 +42,18 @@ jobs:
           grep -Fq "import { chromium } from 'playwright';" ci/v37-gameplay-inventory.mjs
           grep -Fq "import { chromium } from 'playwright';" ci/v37-fps-eight-chunk-ab.mjs
 
+      - name: Guard synchronous gameplay inventory slot probes
+        run: |
+          set -euo pipefail
+          grep -Fq "function findSlot(state, itemId" ci/v37-gameplay-inventory.mjs
+          grep -Fq "function findEmptySlot(state" ci/v37-gameplay-inventory.mjs
+          if grep -Fq "async function findSlot(" ci/v37-gameplay-inventory.mjs; then exit 1; fi
+          if grep -Fq "async function findEmptySlot(" ci/v37-gameplay-inventory.mjs; then exit 1; fi
+          grep -Fq "slot() requires an integer menu-slot index" ci/v37-gameplay-inventory.mjs
+          grep -Fq "moveToSlot() requires an integer menu-slot index" ci/v37-gameplay-inventory.mjs
+          grep -Fq "dragAcrossSlots() requires integer menu-slot indices" ci/v37-gameplay-inventory.mjs
+          grep -Fq "Dirt source disappeared before moving into the main inventory" ci/v37-gameplay-inventory.mjs
+
       - name: Check Python overlay syntax
         run: |
           set -euo pipefail
