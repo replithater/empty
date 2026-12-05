@@ -1673,7 +1673,7 @@ snapshot_builder = replace_once(
     "remove redundant conditional around idempotent tint bit write",
 )
 
-# V38-AN: maintain exact tint-mask populations while setting unique bits. This
+# V38-AP: maintain exact tint-mask populations while setting unique bits. This
 # avoids four unconditional 729-byte popcount passes after each 18-cube snapshot.
 tint_counter_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskCounter.java"
 tint_counter_source = (engine_source_dir / "TintMaskCounter.java").read_text()
@@ -1752,7 +1752,7 @@ with tempfile.TemporaryDirectory(prefix="tint-mask-counter-") as temp_dir:
         ["java", "-cp", temp_dir, "net.lax1dude.eaglercraft.v1_8.mesh.TintMaskCounterTest"],
         check=True,
     )
-print("V38-AN SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
+print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
 
 # Compile/run the exact tint-mask idempotence equivalence test.
 tint_mask_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskIdempotenceTest.java"
@@ -2732,5 +2732,5 @@ print("V38-X SectionRenderDispatcher reuses one static ChunkSectionLayer values 
 print("V38-Y worker result installation iterates map keys and performs direct value lookup without Map.Entry wrappers.")
 print("V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map without boxed job IDs.")
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
-print("V38-AN SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
+print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
