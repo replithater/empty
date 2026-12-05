@@ -264,3 +264,30 @@ The baseline cache workflow changes are deliberately conservative: a cold miss r
 - **PR #51 qualification #56:** gameplay step 21 failed; paired renderer A/B step 22 remained in progress. Do not accept its metrics while gameplay is red.
 
 **No accepted FPS uplift has been measured.** The next performance decision remains gated on a clean gameplay run and a complete 12-pair benchmark summary.
+## 15. Compact worker tint rows and the current execution stack — 2026-12-05 17:25 UTC
+
+### V38-AT / PR #59 — compact worker tint row experiment
+
+- **Fast QA:** run #209 passed on the guard-corrected head.
+- **Full V38 engine replay:** run #175 passed on the guard-corrected head. This includes the V38 overlay and focused compact-row equivalence test, followed by the V31–V37 source regression suites and GPU upload allocator integration.
+- The earlier #171/#172 failures were test/guard integration issues: first an incorrect per-cell test expectation; next a stale resolver-cache grep string; then a V37 GPU source-guard declaration-order/omission for the decoded tint-row slice. Each was corrected without relaxing coverage.
+- TintMaskValueRowTest passes against the dense reference for the 5,832-cell production row, empty and edge rows, partial-tail rows, malformed counts, LSB-first order, and 12 densities from 1% to 100%. Sparse rows use compact values and byte-prefix ranks at density <=50%; denser rows remain direct dense arrays.
+- **Paired qualification:** run #108 is pending/queued on the current PR head. Earlier run #103/#104 are superseded or on older commits. No FPS/GC benefit is accepted until #108 produces a clean gameplay run and all 12 paired measurements.
+
+### New/parallel branches
+
+| PR | Change | Source/fast evidence | Qualification |
+|---|---|---|---|
+| #55 / V38-AU | Seven geometric buckets for the bounded block-entity buffer pool; at most seven bucket probes rather than scanning all retained arrays | Full V38 #159 and fast QA #191 passed | Run #90 remains in paired standalone build; no throughput result yet |
+| #56 | Cache immutable V37 baseline HTML and validated audio objects to avoid repeating expensive preparation/build work | Full V38 #166 and fast/cache lifecycle checks passed | Run #98 queued; earlier cold run #91 is still building. A warm cache hit must be demonstrated by the explicit checksum/cache-hit marker |
+| #57 / V38-AV | Skip palette/block-state fluid lookup for the already prechecked fluidless 16-cube (4,096 cells); retain state-based fallback for all 1,736 border cells | Full engine #170 and fast QA #202 passed | Run #102 is still in paired standalone build; no performance result yet |
+| #58 | Fix gameplay harness findSlot/findEmptySlot being declared async while used synchronously; add fail-fast menu-index validation | Fast static QA #203 passed | Harness correction is present in the #52/#59 base path; full paired gameplay still needs to pass |
+
+### Current blockers and order
+
+1. **Qualification:** #108 is the current PR #59 qualification. Ensure the gameplay suite passes before treating its renderer A/B as acceptance evidence. The earlier #51 gameplay failure was caused by asynchronous slot helpers returning Promises where the harness expected synchronous values; that implementation defect is corrected on the current #52/#59 source path.
+2. **Cache proof:** verify PR #56 first populates the V37 baseline/audio caches, then a subsequent run reports checksum-verified baseline cache hit and validated audio-object reuse. Do not claim saved wall time from cache restore-step success alone.
+3. **Runtime decisions:** compare #55 bucketed buffer pool, #57 fluid fast path, and #59 compact tint rows only from complete paired samples with the same workload. Keep compact tint rows only if heap/GC improves without violating the CPU and p95/p99 gates in section 3.
+4. **Stack hygiene:** keep experiments as drafts until their bases are validated and performance evidence is complete. PR #54's earlier branch-drift duplicate was closed; #59 is the canonical compact-row branch.
+
+**Current claim boundary:** PR #59 has passed full source/engine regression and fast QA. The eight-chunk paired performance result and physical-device renderer validation are still unproven.
