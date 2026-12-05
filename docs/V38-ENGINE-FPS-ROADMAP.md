@@ -242,3 +242,15 @@ No clean full gameplay-plus-12-pair performance report has been accepted. Hosted
 - **Gameplay automation:** the current #52 branch contains fail-fast integer slot validation that prints the caller stack for undefined menu indices. The fresh qualification run must capture that output if the failure recurs; do not weaken inventory coverage.
 
 The baseline cache workflow changes are deliberately conservative: a cold miss runs the original V37 baseline build, computes a checksum, and saves the HTML; only a later exact-key hit with a matching checksum skips the baseline build.
+
+## 13. Qualification pipeline optimization — 2026-12-05 16:54 UTC
+
+- **PR #56 — cache immutable V37 qualification inputs:** adds two independently keyed caches. First, the V37 baseline standalone HTML plus SHA-256 sidecar, fingerprinted by the pinned handoff and all preparation scripts/patches. Second, the official Mojang 26.2 audio object store, keyed by the pinned asset-index SHA-1 and the audio-preparation script hash.
+- The baseline cache verifies the sidecar before use and falls back to the original V37 build on any miss/mismatch. The audio preparer already validates each cached object by expected byte length and SHA-1, removes bad objects, and fetches missing ones. Audio cache writes are gated on successful preparation and both cache saves are non-blocking.
+- Fast cache-lifecycle/static run #198 passed on the pre-audio-cache head; run #196 also passed the first baseline-cache tests. The latest audio-cache head is running fast run #198/#199 sequence and full V38 runs #165/#166; qualification #98 is queued after a YAML duplicate-key error was fixed. The invalid workflow runs #95/#96 had no jobs due duplicate `continue-on-error` keys and are superseded.
+- First cold qualification run #91 has completed audio preparation and the baseline cache restore action, and remains in the paired build step. The restore action's `success` conclusion alone does not show whether it was a cache hit. Inspect log markers for `V37_BASELINE_BUILD_STATUS=cache-hit`; a second run is still required to prove the warm baseline and audio caches.
+- PR #55's full-engine and fast-QA checks passed (#159/#191); paired qualification #90 remains in the standalone build step. PR #54's full-engine and fast-QA checks passed (#158/#190); paired qualification has not yet yielded a complete report.
+- PR #52's current-head full-engine/fast-QA checks passed (#148/#180), but its current paired build #79 remains stuck at build. An older #57 run failed compiling because the earlier branch head exposed package-private `BlockEntityPositionBufferPool.release`; that issue is corrected on the current PR52 head.
+- PR #51 qualification #56 built both HTML files and started the renderer A/B, but gameplay step 21 failed. Any A/B output from that run remains diagnostic until a fresh gameplay pass.
+
+**Acceptance:** the CI caches are proven only after one cold run populates them and a second run logs both a verified baseline cache hit and valid SHA-1 object-cache reuse. No real elapsed-time saving or FPS gain is claimed yet.
