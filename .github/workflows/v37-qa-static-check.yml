@@ -78,6 +78,7 @@ jobs:
           grep -Fq "DEFAULT_MAX_PRIORITY_BURST" ci/apply_v38_progressive_uploads.py
           grep -Fq "MeshResultInstallPolicyTest PASS" ci/engine/WorkerResultInstallPolicyTest.java
           grep -Fq "PackedLightNibblesTest PASS" ci/engine/PackedLightNibblesTest.java
+          grep -Fq "TintSourceMetadataCacheTest PASS" ci/engine/TintSourceMetadataCacheTest.java
           grep -Fq "TintSourceIdentityCacheTest PASS" ci/engine/TintSourceIdentityCacheTest.java
           grep -Fq "meshworkers=1" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "meshworkers=2" ci/v37-fps-eight-chunk-ab.mjs
