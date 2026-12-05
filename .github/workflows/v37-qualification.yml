@@ -183,7 +183,15 @@ jobs:
           bash "$HANDOFF/BUILD/run-source-tests.sh" \
             2>&1 | tee qualification-logs/source-tests-patched.log
 
+      - name: Restore official 26.2 audio object cache
+        id: restore-v37-audio-objects
+        uses: actions/cache/restore@v4
+        with:
+          path: handoff/V37-26.2-Handoff-20261202/SOURCE/project/.ci-audio/object-cache
+          key: v37-audio-objects-${{ runner.os }}-asset32-${{ hashFiles('ci/prepare_v37_audio.py') }}-49da57a9512de46382d2fe4b68af047fea7a16f9
+
       - name: Fetch and verify official 26.2 audio objects
+        id: prepare-v37-audio
         run: |
           set -euo pipefail
           HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
@@ -192,6 +200,14 @@ jobs:
             --report qualification-logs/official-audio-inputs.json \
             --workers 12 \
             2>&1 | tee qualification-logs/audio-input-preparation.log
+
+      - name: Save verified official 26.2 audio object cache
+        if: always() && steps.prepare-v37-audio.outcome == 'success' && steps.restore-v37-audio-objects.outputs.cache-hit != 'true' && hashFiles('handoff/V37-26.2-Handoff-20261202/SOURCE/project/.ci-audio/object-cache/**/*') != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: handoff/V37-26.2-Handoff-20261202/SOURCE/project/.ci-audio/object-cache
+          key: v37-audio-objects-${{ runner.os }}-asset32-${{ hashFiles('ci/prepare_v37_audio.py') }}-49da57a9512de46382d2fe4b68af047fea7a16f9
 
       - name: Check browser gameplay and FPS harness syntax
         run: |
