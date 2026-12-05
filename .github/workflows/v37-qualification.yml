@@ -22,6 +22,7 @@ on:
       - main
       - engine/skip-bufferbuilder-noop-vertex-finalization
       - engine/paired-benchmark-summary-pr43
+      - engine/bounded-staged-upload-scan-pr44
     paths:
       - ".github/workflows/v37-qualification.yml"
       - ".github/workflows/patch-v37-inline-epk.py"
