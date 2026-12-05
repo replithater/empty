@@ -61,6 +61,34 @@ public final class StagedUploadQueueWalkPolicyTest {
       check(cancellations.size() == 1,
          "repeated cancellation requests enqueue one maintenance record");
 
+      // A million-key upload backlog still visits no more than the hard scan cap.
+      ArrayDeque<Integer> uploadBacklog = new ArrayDeque<>();
+      for (int i = 0; i < 1_000_000; ++i) {
+         uploadBacklog.addLast(i);
+      }
+      int uploadVisitLimit = StagedUploadQueueWalkPolicy.maxEntriesToVisit(uploadBacklog.size(), 16);
+      int uploadsVisited = 0;
+      while (!uploadBacklog.isEmpty() && uploadsVisited < uploadVisitLimit) {
+         uploadBacklog.removeFirst();
+         ++uploadsVisited;
+      }
+      check(uploadsVisited == 64, "million-entry backlog visits exactly the hard queue scan cap");
+      check(uploadBacklog.size() == 999_936, "unvisited backlog remains queued for later turns");
+
+      // Cancellation cleanup also stops at a fixed count and carries the remainder forward.
+      ArrayDeque<Integer> cancellationBacklog = new ArrayDeque<>();
+      for (int i = 0; i < StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN + 1; ++i) {
+         cancellationBacklog.addLast(i);
+      }
+      int cancellationsProcessed = 0;
+      while (!cancellationBacklog.isEmpty()
+            && cancellationsProcessed < StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN) {
+         cancellationBacklog.removeFirst();
+         ++cancellationsProcessed;
+      }
+      check(cancellationsProcessed == 128, "one turn reclaims no more than 128 cancellations");
+      check(cancellationBacklog.size() == 1, "remaining cancellation stays queued for the next turn");
+
       // A spent shared budget stops the walk without disturbing its next-turn start.
       ArrayDeque<String> queue = new ArrayDeque<>();
       queue.addLast("blocked");
