@@ -13,6 +13,8 @@ on:
       - "ci/prepare_v37_audio.py"
       - "ci/v37-gameplay-inventory.mjs"
       - "ci/v37-fps-eight-chunk-ab.mjs"
+      - "ci/v37-fps-sample-policy.mjs"
+      - "ci/test_v37_fps_sample_policy.mjs"
       - "ci/summarize_v38_paired_benchmark.py"
       - "ci/test_summarize_v38_paired_benchmark.py"
   pull_request:
@@ -30,6 +32,8 @@ on:
       - "ci/prepare_v37_audio.py"
       - "ci/v37-gameplay-inventory.mjs"
       - "ci/v37-fps-eight-chunk-ab.mjs"
+      - "ci/v37-fps-sample-policy.mjs"
+      - "ci/test_v37_fps_sample_policy.mjs"
       - "ci/summarize_v38_paired_benchmark.py"
       - "ci/test_summarize_v38_paired_benchmark.py"
   release:
