@@ -488,6 +488,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
             if (staged == null) {
                continue;
             }
+            try {
             boolean skipped = this.skippedStagedAllocations.contains(key);
             long allocationSize = staged.buffer.size();
 
@@ -589,6 +590,13 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
             } else {
                staged.deferredFrames++;
                this.enqueueStagedAllocation(key);
+            }
+            } catch (RuntimeException | Error failure) {
+               // Device/encoder failures must not orphan a still-live staged result.
+               if (this.stagedAllocations.containsKey(key)) {
+                  this.enqueueStagedAllocation(key);
+               }
+               throw failure;
             }
             }
          } finally {
@@ -892,6 +900,7 @@ public class StagingBuffer {
    private int liveHandles;
    private int copies;
    private long copiedBytes;
+   private boolean failNextCopy;
    private long lastSourceOffset;
    private long lastDestinationOffset;
 
@@ -907,6 +916,7 @@ public class StagingBuffer {
    public long copiedBytes() { return copiedBytes; }
    public long lastSourceOffset() { return lastSourceOffset; }
    public long lastDestinationOffset() { return lastDestinationOffset; }
+   public void failNextCopy() { failNextCopy = true; }
 
    public class BufferHandle implements AutoCloseable {
       final long n;
@@ -933,6 +943,10 @@ public class StagingBuffer {
             long sourceOffset, long copySize) {
          if (handle.closed || sourceOffset < 0L || copySize < 0L
                || sourceOffset + copySize > handle.size()) throw new IllegalArgumentException();
+         if (failNextCopy) {
+            failNextCopy = false;
+            throw new IllegalStateException("simulated staging-copy failure");
+         }
          copies++;
          copiedBytes += copySize;
          lastSourceOffset = sourceOffset;
@@ -1145,6 +1159,34 @@ public final class ProgressiveUploadTest {
       check(cleanupStaging.liveHandles() == 2,
          "only the two non-cancelled staging handles remain live");
 
+      // A failed GPU copy must requeue its staged mesh instead of orphaning it.
+      StagingBuffer failureStaging = new StagingBuffer();
+      UberGpuBuffer<String> failureArena =
+         new UberGpuBuffer<>("failure-round-robin", 1, 16 * 1024 * 1024, 1, failureStaging);
+      List<String> failureCallbacks = new ArrayList<>();
+      check(failureArena.addAllocation("failure-A", failureCallbacks::add, bytes(1024)),
+         "stage first failure-recovery mesh");
+      check(failureArena.addAllocation("failure-B", failureCallbacks::add, bytes(1024)),
+         "stage second failure-recovery mesh");
+      failureStaging.failNextCopy();
+      boolean copyFailed = false;
+      try (StagingBuffer.Uploader uploader = failureStaging.startUploading()) {
+         failureArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(4096, 2), 2);
+      } catch (IllegalStateException expected) {
+         copyFailed = true;
+      }
+      check(copyFailed, "injected staging copy failure is observed");
+      check(failureArena.eaglerStagedAllocationCount() == 2,
+         "copy failure retains both staged records");
+      for (int frame = 0; frame < 2; ++frame) {
+         try (StagingBuffer.Uploader uploader = failureStaging.startUploading()) {
+            failureArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(4096, 2), 2);
+         }
+      }
+      check(failureArena.eaglerStagedAllocationCount() == 0,
+         "failed and subsequent staged uploads drain after recovery");
+      check(failureCallbacks.size() == 2, "each recovered mesh callback fires once");
+
       // Two large meshes in the same arena must both receive a slice within two turns.
       // A fixed-start map iterator repeatedly services the same first entry and fails this test.
       StagingBuffer roundRobinStaging = new StagingBuffer();
@@ -1243,6 +1285,8 @@ assert "budget.remainingBytes() < copyAlignment" in uber, "exhausted upload budg
 assert "budget.remainingAllocations() <= 0" in uber, "copy-count exhaustion must stop queue churn"
 assert "stagedAllocationDeferredOrder" in uber, "no-copy cleanup must continue after upload budget exhaustion"
 assert "this.stagedAllocationDeferredOrder.removeLast()" in uber, "deferred keys must be restored in stable FIFO order"
+assert "catch (RuntimeException | Error failure)" in uber, "failed uploads must requeue their live staged records"
+assert "simulated staging-copy failure" in (root / "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text(), "upload exception recovery regression is missing"
 assert "cancelled entry behind blocked uploads is reclaimed without GPU budget" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "budget-free cancellation regression is missing"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
