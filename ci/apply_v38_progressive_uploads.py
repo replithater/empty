@@ -1380,6 +1380,12 @@ snapshot_builder = replace_once(
 )
 write(snapshot_builder_rel, snapshot_builder)
 
+# Compile/run bounded sparse tint row reuse and active-prefix capacity checks.
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_sparse_tint_row_buffer.py")],
+    check=True,
+)
+
 # Compile/run tint-source list identity and resolver/offset metadata cache regressions.
 subprocess.run(["python3", str(Path(__file__).resolve().parent / "test_v38_tint_source_cache.py")], check=True)
 
@@ -1797,6 +1803,7 @@ mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java"
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
 section_snapshot = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text()
+sparse_tint_buffer = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SparseTintRowBuffer.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
 
 assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
@@ -1835,6 +1842,11 @@ assert "Integer.bitCount(s.tintMask[r][i] & 0xFF)" in mesh_job_codec, "tint mask
 assert "s.sparseTintValues[r].length != tintCount" in mesh_job_codec, "sparse tint value count must still match the mask"
 assert "(tintCount0 + tintCount1 + tintCount2 + tintCount3) << 2" in mesh_job_codec, "exact job byte allocation must include every tint row"
 assert "tintCounts[" not in mesh_job_codec, "legacy tint-count array reference remains after scalar conversion"
+assert "s.sparseTintValueCounts != null" in mesh_job_codec, "encoder must validate optional active count metadata"
+assert "activeCount != tintCount" in mesh_job_codec, "active tint prefix must equal the mask-derived count"
+assert "s.sparseTintValues[r].length < activeCount" in mesh_job_codec, "backing capacity must cover the active tint prefix"
+assert "s.sparseTintValueCounts == null ? s.sparseTintValues[r].length" in mesh_job_codec, "legacy sparse snapshots must retain exact-length validation"
+assert "buf.putInt(sparseTints ? row[next++] : row[i]);" in mesh_job_codec, "only the mask-derived active prefix may be serialized"
 assert "rowTintCount" in mesh_job_codec and "buf.putShort((short) rowTintCount)" in mesh_job_codec, "row header must be written from the scalar count"
 assert "TINT_RESOLVER_COUNT = 4" in section_snapshot, "scalar tint-count storage requires exactly four resolver rows"
 assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
@@ -1869,8 +1881,20 @@ assert "Arrays.fill(this.blockLight" not in snapshot_builder, "redundant block-l
 assert "Arrays.fill(this.skyLight" not in snapshot_builder, "redundant sky-light scratch clear remains"
 assert "Arrays.fill(this.biomeQuartIds" not in snapshot_builder, "constant-zero biome IDs should not be cleared each snapshot"
 assert not re.search(r"\b(?:this\.)?biomeQuartIds\s*\[[^\]]+\]\s*(?:=|\+=|\|=|&=)", snapshot_builder), "biome ID scratch must remain immutable zeroes"
-assert "Arrays.fill(this.sparseTints" not in snapshot_builder, "sparse tint references should not be cleared twice"
-assert "Arrays.fill(scratch.sparseTints, null)" in snapshot_builder, "release must clear sparse tint references before pooling scratch"
+assert "Arrays.fill(this.sparseTints" not in snapshot_builder, "sparse tint row references should not be cleared in prepare"
+assert "Arrays.fill(scratch.sparseTints, null)" not in snapshot_builder, "release must preserve reusable sparse tint backing rows"
+assert "snapshot.sparseTintValues = null;" in snapshot_builder, "release must drop the snapshot's alias to reusable sparse tint rows"
+assert "snapshot.sparseTintValueCounts = null;" in snapshot_builder, "release must drop the snapshot's alias to active row counts"
+assert "s.sparseTintValues = this.sparseTints;" in snapshot_builder, "prepare must expose reusable sparse tint rows to the snapshot"
+assert "s.sparseTintValueCounts = this.sparseTintValueCounts;" in snapshot_builder, "prepare must expose the active row counts"
+assert "final int[] sparseTintValueCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT];" in snapshot_builder, "scratch must retain four active sparse row counts"
+assert "countOut[countIndex] = count;" in snapshot_builder, "every resolver row must publish its active prefix length"
+assert "int[] row = SparseTintRowBuffer.ensureCapacity(reusableRow, count);" in snapshot_builder, "sparse tint capture must reuse backing capacity and grow only when needed"
+assert "scratchReusedBytes += scratch.retainedBytes();" in snapshot_builder, "reused scratch telemetry must account for retained row capacity"
+assert "long retainedBytes()" in snapshot_builder and "row.length * Integer.BYTES" in snapshot_builder, "scratch retained-byte accounting must include dynamic tint rows"
+assert "public int[] sparseTintValueCounts;" in section_snapshot, "snapshot active row metadata field missing"
+assert "SparseTintRowBuffer.MAX_CAPACITY = 5832" in sparse_tint_buffer or "MAX_CAPACITY = 18 * 18 * 18" in sparse_tint_buffer, "reusable row buffers must be capped to the tint volume"
+assert "MAX_CAPACITY" in sparse_tint_buffer and "Arrays.copyOf(existing, newCapacity)" in sparse_tint_buffer, "bounded geometric row growth is missing"
 assert "sparseTints[r] = captureTintValues" in snapshot_builder, "every sparse tint row must be overwritten during build"
 assert "BlockState lastTintState = null;" in snapshot_builder, "snapshot builder must initialize its tint-state identity cache"
 assert "if (state != lastTintState)" in snapshot_builder, "tint source cache must key by block-state identity"
