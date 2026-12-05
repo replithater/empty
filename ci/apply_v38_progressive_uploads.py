@@ -1046,12 +1046,6 @@ mesh_job_codec = replace_once(
 )
 mesh_job_codec = replace_once(
     mesh_job_codec,
-    """\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must be " + tintCounts[r] + " values");""",
-    """\t\t\t\tthrow new IllegalArgumentException("sparseTintValues[" + r + "] must be " + tintCount + " values");""",
-    "update sparse tint validation message to scalar count",
-)
-mesh_job_codec = replace_once(
-    mesh_job_codec,
     """\t\tfor (int r = 0; r < SectionSnapshot.TINT_RESOLVER_COUNT; ++r) {
 \t\t\ttotal += tintCounts[r] << 2;
 \t\t}""",
