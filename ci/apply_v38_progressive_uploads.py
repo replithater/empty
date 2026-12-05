@@ -2120,7 +2120,8 @@ snapshot_scan_start = snapshot_builder.index("int cell = 0;")
 snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.toIntArray();", snapshot_scan_start)
 snapshot_scan = snapshot_builder[snapshot_scan_start:snapshot_scan_end]
 assert "if (!lastPaletteStateIsAir && x > 0" in snapshot_scan, "center cell predicate must use cached air-state flag"
-assert "state.isAir()" not in snapshot_scan, "per-cell isAir call remains in snapshot loop"
+assert snapshot_scan.count("lastPaletteStateIsAir = state.isAir();") == 1, "air-state lookup must occur only in the palette identity-change branch"
+assert "if (!state.isAir()" not in snapshot_scan, "per-cell isAir predicate remains in snapshot loop"
 assert "int id = Block.getId(state);" not in snapshot_builder, "per-cell global block ID lookup remains"
 assert "BlockState lastTintState = null;" in snapshot_builder, "snapshot builder must initialize its tint-state identity cache"
 assert "if (state != lastTintState)" in snapshot_builder, "tint source cache must key by block-state identity"
