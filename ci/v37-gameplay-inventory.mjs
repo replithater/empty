@@ -255,6 +255,9 @@ async function run() {
   if (!source) throw new Error('Cobblestone test stack was not granted');
   const halfTarget = findEmptySlot(state, 9, 35, [source.index]);
   if (!halfTarget) throw new Error('No empty player inventory slot for half-stack test');
+  console.log('[gameplay] Selected cobblestone stack and half-stack target',
+    JSON.stringify({ source, halfTarget, observedCobblestoneSlots: state.slots.filter(s =>
+      s.id === 'minecraft:cobblestone').map(s => ({ index: s.index, count: s.count })) }));
 
   await slot(page, source.index, 'right');
   state = await waitItemState(page, 'minecraft:cobblestone', 64,
