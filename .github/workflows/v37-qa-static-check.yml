@@ -196,4 +196,10 @@ jobs:
           grep -Fq "'nomesh'" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "'adaptive'" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "renderDistance !== 8" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "const stableModeIndex = modes.indexOf(mode)" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "buildPairedComparisons(runs, modes, REPEATS)" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "medianFpsImprovementPct" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "onePercentLowImprovementPct" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "p99FrameTimeReductionPct" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "V37_BENCH_PAIRS_CSV_OUT" ci/v37-fps-eight-chunk-ab.mjs
           echo "V37 gameplay/FPS coverage markers PASS"
