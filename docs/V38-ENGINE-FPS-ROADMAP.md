@@ -291,3 +291,27 @@ The baseline cache workflow changes are deliberately conservative: a cold miss r
 4. **Stack hygiene:** keep experiments as drafts until their bases are validated and performance evidence is complete. PR #54's earlier branch-drift duplicate was closed; #59 is the canonical compact-row branch.
 
 **Current claim boundary:** PR #59 has passed full source/engine regression and fast QA. The eight-chunk paired performance result and physical-device renderer validation are still unproven.
+
+## 16. Live execution update — 2026-12-05 18:32 UTC
+
+### P0 qualification reliability and candidate status
+
+- **PR #58 — gameplay inventory harness repair + V38-AV:** the synchronous `findSlot()` / `findEmptySlot()` fix is present; fast static QA run #212 and V38-C staged-upload regression run #178 passed. Qualification run #111 (Actions run `47547855507`) has passed archive verification, pristine and corrected V31–V37 source replay, official audio verification, and harness syntax checks. It remains in the paired V37/V38 standalone-build step. The gameplay interaction suite and A/B have not run yet.
+- **PR #59 — compact worker tint rows:** fast static QA #209 and full V38 renderer/worker regression #175 passed on head `8585771f66dc940758793c4bb6d41342d3282c39`. Qualification #108 (run `47547589075`) remains in the paired standalone-build step. The compact representation remains experimental; no worker heap/GC or FPS benefit is established.
+- **PR #60 — cached worker center bounds:** fast static QA #215 and V38-C regression #181 passed on head `bcad10dea4f76f305d7e7831573ec07ba246905e`. Qualification #114 (run `47548859660`) remains in the paired standalone-build step. No runtime benefit is established.
+- **PR #61 — Gradle Maven Central mirror:** fast static QA #222 and V38-C regression #188 passed on head `c1cb08773a2d743224aa376213c7c5e72b2b9105`. The current qualification #122 (run `47549627797`) passed mirror smoke, archive verification, both V31–V37 source replays, official audio-object verification, and harness syntax checks; it remains in the paired standalone-build step. The smoke verifies the Foojay plugin marker fallback and Teavm artifact resolution through the GCS mirror.
+- **PR #62 — non-cancelling long qualification:** sets the qualification workflow to `cancel-in-progress: false` while retaining its PR-ref concurrency group, and adds a static regression guard. The corrected latest static run #225 (Actions run `47554271184`) passed all 35 steps. The initial guard attempts failed because the Actions expression was interpolated before the shell ran; the guard was corrected to match the stable `github[.]ref` token without embedding an expandable expression. Live Actions behavior confirms the active qualification run #123 (run `47554133833`) remained in progress across subsequent commits; the most recent qualification #125 (run `47554271166`) is queued, and superseded pending run #124 was cancelled. This is not a completed qualification result.
+
+### Gate summary
+
+- **Archive integrity, 54,123-entry manifest, delivery checksums:** passed on the active #58/#61 qualification paths.
+- **V31–V37 source replay, before and after the minimal source corrections:** passed on #58/#61 qualification paths.
+- **V38 source/engine checks:** passing on the candidate PRs listed above; this is correctness evidence, not a performance result.
+- **Standalone paired build:** still running for #58–#61 and #62 run #123.
+- **Inventory/crafting/stacking/placement/mining gameplay:** not yet re-run to completion on the repaired harness.
+- **Eight-chunk paired benchmark:** no accepted complete 12-sample report yet.
+- **Hardware-GPU validation:** not available from headless SwiftShader CI. A headed run on the target device is still required.
+- **Lean standalone size:** the documented 128,150,017-byte candidate remains above the 76,000,000-byte policy target; no size-gate pass is claimed.
+- **Source provenance:** retain `SOURCE/project/receipt.json` and verify source/binary lineage before any drop-in distribution.
+
+Keep all candidate PRs in draft state until their relevant correctness, gameplay and paired-performance gates are complete. No V38 FPS uplift is claimed.
