@@ -107,6 +107,13 @@ jobs:
           python3 -m py_compile ci/test_v38_buffer_builder_vertex_boundary.py
           python3 ci/test_v38_buffer_builder_vertex_boundary.py
 
+      - name: Compile and run V38 single-slice GPU upload policy regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_vertex_scatter_upload_policy.py
+          python3 ci/test_v38_vertex_scatter_upload_policy.py
+
+
 
       - name: Compile and run V38 tint mask idempotence regression
         run: |
@@ -183,6 +190,9 @@ jobs:
           grep -Fq "MeshSortIndexWriterTest PASS" ci/engine/MeshSortIndexWriterTest.java
           grep -Fq "VolumeCellBoundsTest PASS" ci/engine/VolumeCellBoundsTest.java
           grep -Fq "BufferBuilderVertexBoundaryTest PASS" ci/engine/BufferBuilderVertexBoundaryTest.java
+          grep -Fq "VertexScatterUploadPolicyTest PASS" ci/engine/VertexScatterUploadPolicyTest.java
+          grep -Fq "single-slice vertex upload size does not match draw layout" ci/apply_v38_progressive_uploads.py
+          grep -Fq "VertexScatterUploadPolicy.useSingleSliceScatter(vertexSliceCount)" ci/apply_v38_progressive_uploads.py
           grep -Fq "TintMaskIdempotenceTest PASS" ci/engine/TintMaskIdempotenceTest.java
           grep -Fq "TintMaskValueWriterTest PASS" ci/engine/TintMaskValueWriterTest.java
           grep -Fq "TintResolverRowCacheTest PASS" ci/engine/TintResolverRowCacheTest.java
