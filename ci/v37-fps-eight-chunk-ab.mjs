@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { collectValidFrameIntervals } from './v37-fps-sample-policy.mjs';
 
 const baselineHtml = process.env.V37_BENCH_BASELINE_HTML || null;
 const optimizedHtml = process.env.V38_BENCH_OPTIMIZED_HTML || null;
@@ -19,6 +20,7 @@ const STATIONARY_MS = Number(process.env.V37_BENCH_STATIONARY_MS || 45000);
 const MOVEMENT_MS = Number(process.env.V37_BENCH_MOVEMENT_MS || 60000);
 const REPEATS = Number(process.env.V37_BENCH_REPEATS || 3);
 const MIN_PHASE_FRAME_SAMPLES = Number(process.env.V37_BENCH_MIN_PHASE_FRAME_SAMPLES || 8);
+const MAX_VALID_FRAME_MS = Number(process.env.V37_BENCH_MAX_FRAME_MS || 30000);
 const HEADLESS = !['0', 'false', 'no'].includes(String(process.env.V37_BENCH_HEADLESS || '1').toLowerCase());
 const VIEWPORT_WIDTH = Number(process.env.V37_BENCH_VIEWPORT_WIDTH || 1440);
 const VIEWPORT_HEIGHT = Number(process.env.V37_BENCH_VIEWPORT_HEIGHT || 900);
@@ -38,7 +40,7 @@ function percentile(sorted, q) {
 }
 
 function summarize(frames) {
-  const valid = frames.filter(x => Number.isFinite(x) && x > 0.1 && x < 1000).sort((a, b) => a - b);
+  const valid = collectValidFrameIntervals(frames, MAX_VALID_FRAME_MS).sort((a, b) => a - b);
   if (!valid.length) return { samples: 0 };
   const p50 = percentile(valid, 0.50);
   const p95 = percentile(valid, 0.95);
@@ -514,6 +516,7 @@ async function main() {
     browserVersion,
     configuration: { warmupMs: WARMUP_MS, stationaryMs: STATIONARY_MS, movementMs: MOVEMENT_MS,
       repeats: REPEATS, minFrameSamples: MIN_PHASE_FRAME_SAMPLES,
+       maxValidFrameMs: MAX_VALID_FRAME_MS,
        headless: HEADLESS, viewportWidth: VIEWPORT_WIDTH,
       viewportHeight: VIEWPORT_HEIGHT, deviceScaleFactor: DEVICE_SCALE_FACTOR,
       rendererMode: HEADLESS ? 'SwiftShader/software' : 'headed/browser-default-GPU',
