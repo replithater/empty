@@ -59,6 +59,12 @@ jobs:
           python3 -m py_compile ci/test_v38_sparse_tint_row_buffer.py
           python3 ci/test_v38_sparse_tint_row_buffer.py
 
+      - name: Compile and run V38 sparse tint row buffer regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_sparse_tint_row_buffer.py
+          python3 ci/test_v38_sparse_tint_row_buffer.py
+
       - name: Compile and run V38 repeated tint-source identity-cache regression
         run: |
           set -euo pipefail
@@ -85,6 +91,8 @@ jobs:
           grep -Fq "MeshResultInstallPolicyTest PASS" ci/engine/WorkerResultInstallPolicyTest.java
           grep -Fq "PackedLightNibblesTest PASS" ci/engine/PackedLightNibblesTest.java
           grep -Fq "TintSourceIdentityCacheTest PASS" ci/engine/TintSourceIdentityCacheTest.java
+          grep -Fq "SparseTintRowBufferTest PASS" ci/engine/SparseTintRowBufferTest.java
+          grep -Fq "sparseTintValueCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT]" ci/apply_v38_progressive_uploads.py
           grep -Fq "SparseTintRowBufferTest PASS" ci/engine/SparseTintRowBufferTest.java
           grep -Fq "SparseTintRowBuffer.ensureCapacity(reusableRow, count)" ci/apply_v38_progressive_uploads.py
           grep -Fq "this.tintValues = snap.tints;" ci/apply_v38_progressive_uploads.py
