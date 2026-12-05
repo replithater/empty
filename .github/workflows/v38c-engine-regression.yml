@@ -13,6 +13,7 @@ on:
       - "engine/constant-time-worker-result-queues"
       - "engine/skip-redundant-light-buffer-clears"
       - "engine/reuse-snapshot-zero-scratch"
+      - "engine/cache-repeated-tint-state"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -23,7 +24,7 @@ permissions:
 
 concurrency:
   group: v38c-engine-regression-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   regression:
