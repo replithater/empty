@@ -1182,6 +1182,21 @@ if fluid_water_checks_removed != 1:
 snapshot_builder = snapshot_builder.replace("import net.minecraft.world.level.material.Fluids;\n", "")
 snapshot_builder = replace_once(
     snapshot_builder,
+    "s.sparseTintValues = this.sparseTints;",
+    "s.sparseTintValues = this.sparseTints;\\n\\t\\ts.sparseTintValueCounts = this.sparseTintValueCounts;",
+    "bind active sparse tint counts to snapshot",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\\t\\tsnapshot.blockEntityPositions = null;
+\\t\\tArrays.fill(scratch.sparseTints, null);""",
+    """\\t\\tsnapshot.blockEntityPositions = null;
+\\t\\tsnapshot.sparseTintValues = null;
+\\t\\tsnapshot.sparseTintValueCounts = null;""",
+    "drop snapshot aliases while retaining reusable sparse tint row capacity",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
     "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];",
     "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];\n\t\tfinal TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();",
     "add tint metadata cache to pooled scratch",
