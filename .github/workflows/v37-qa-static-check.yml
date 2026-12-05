@@ -81,6 +81,8 @@ jobs:
           grep -Fq "TintSourceIdentityCacheTest PASS" ci/engine/TintSourceIdentityCacheTest.java
           grep -Fq "this.tintValues = snap.tints;" ci/apply_v38_progressive_uploads.py
           grep -Fq "this.tintValues = null;" ci/apply_v38_progressive_uploads.py
+          grep -Fq "mesh.vertexBufferSlice().size()" ci/apply_v38_progressive_uploads.py
+          grep -Fq "MeshData[] meshes" ci/apply_v38_progressive_uploads.py
           grep -Fq "this.blockStateIndices = null;" ci/apply_v38_progressive_uploads.py
           grep -Fq "this.blockLightNibbles = null;" ci/apply_v38_progressive_uploads.py
           grep -Fq "this.skyLightNibbles = null;" ci/apply_v38_progressive_uploads.py

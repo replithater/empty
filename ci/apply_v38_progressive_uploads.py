@@ -1017,6 +1017,53 @@ worker_region = worker_region.replace("this.snap.blockLightNibbles", "this.block
 worker_region = worker_region.replace("this.snap.tints", "this.tintValues")
 write(worker_region_rel, worker_region)
 
+# V38-K: MeshResultCodec's layer set is fixed; avoid allocating two temporary
+# per-result arrays just to carry MeshData and ByteBuffer references between passes.
+result_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java"
+result_codec = read(result_codec_rel)
+result_codec = replace_once(
+    result_codec,
+    """\t\tMeshData[] meshes = new MeshData[LAYERS.length];
+\t\tByteBuffer[] vertexBuffers = new ByteBuffer[LAYERS.length];
+\t\tint totalBytes = 6 + 8;
+\t\tfor (int i = 0; i < LAYERS.length; ++i) {
+\t\t\tMeshData mesh = results.renderedLayers.get(LAYERS[i]);
+\t\t\tmeshes[i] = mesh;
+\t\t\tif (mesh != null) {
+\t\t\t\tlayerMask |= (1 << i);
+\t\t\t\tByteBuffer vertex = mesh.vertexBuffer();
+\t\t\t\tvertexBuffers[i] = vertex;
+\t\t\t\t// The receiver regenerates translucent indices from vertex positions using its
+\t\t\t\t// current camera sorting. Sending the worker's stale sorted indices is dead payload.
+\t\t\t\ttotalBytes += 18 + vertex.remaining();
+\t\t\t}
+\t\t}""",
+    """\t\tint totalBytes = 6 + 8;
+\t\tfor (int i = 0; i < LAYERS.length; ++i) {
+\t\t\tMeshData mesh = results.renderedLayers.get(LAYERS[i]);
+\t\t\tif (mesh != null) {
+\t\t\t\tlayerMask |= (1 << i);
+\t\t\t\t// The result slice exposes its byte length without creating a ByteBuffer view.
+\t\t\t\t// The actual view is acquired only once, when the output bytes are written.
+\t\t\t\ttotalBytes += 18 + mesh.vertexBufferSlice().size();
+\t\t\t}
+\t\t}""",
+    "remove per-result mesh and vertex-buffer arrays",
+)
+result_codec = replace_once(
+    result_codec,
+    """\t\t\tMeshData mesh = meshes[i];""",
+    """\t\t\tMeshData mesh = results.renderedLayers.get(LAYERS[i]);""",
+    "look up each mesh during output pass",
+)
+result_codec = replace_once(
+    result_codec,
+    """\t\t\tpos = putBuffer(out, pos, vertexBuffers[i]);""",
+    """\t\t\tpos = putBuffer(out, pos, mesh.vertexBuffer());""",
+    "obtain one vertex buffer view during output",
+)
+write(result_codec_rel, result_codec)
+
 # Compile/run the tint-source identity-cache regression.
 tint_cache_test_rel = "tools/v37-gpu-upload-budget-tests/TintSourceIdentityCacheTest.java"
 tint_cache_test = (engine_source_dir / "TintSourceIdentityCacheTest.java").read_text()
@@ -1427,6 +1474,7 @@ budget = (root / "game/src/main/java/com/mojang/blaze3d/vertex/GpuUploadBudget.j
 staging = (root / "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text()
 uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java").read_text()
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
+result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
 
@@ -1473,6 +1521,15 @@ assert "private int[][] tintValues;" in worker_region, "worker region must cache
 assert "this.tintValues = snap.tints;" in worker_region, "tint table must bind during load"
 assert "this.tintValues = null;" in worker_region, "clear must release cached tint rows"
 assert "this.snap.tints" not in worker_region, "getBlockTint still dereferences snap for tint reads"
+assert "return this.tintValues[row][cell];" in worker_region
+encode_start = result_codec.index("public static byte[] encode(final SectionCompiler.Results results)")
+encode_end = result_codec.index("\n\tprivate static final PrimitiveTopology[]", encode_start)
+result_encode = result_codec[encode_start:encode_end]
+assert "MeshData[] meshes" not in result_encode, "result encoder still allocates a mesh-reference array"
+assert "ByteBuffer[] vertexBuffers" not in result_encode, "result encoder still allocates a vertex-buffer array"
+assert "mesh.vertexBufferSlice().size()" in result_encode, "result size pass must use allocation-free buffer-slice size"
+assert "mesh.vertexBuffer()" in result_encode, "result write pass must create the vertex view only when writing"
+assert "results.renderedLayers.get(LAYERS[i])" in result_encode, "result encoder must retrieve meshes from its fixed layer map"
 assert "return this.tintValues[row][cell];" in worker_region, "getBlockTint must use the cached tint table"
 assert "this.snap.blockStateIndices" not in worker_region, "hot state lookup still dereferences snapshot arrays"
 assert "this.snap.skyLightNibbles" not in worker_region, "hot sky-light lookup still dereferences snapshot arrays"
@@ -1503,3 +1560,4 @@ print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and
 print("V38-H consecutive block-state tint-source cache applied.")
 print("V38-I worker region snapshot array views cached on load and released on clear.")
 print("V38-J worker region tint table cached on load and released on clear.")
+print("V38-K mesh result encoder reuses the layer map and removes temporary reference arrays.")

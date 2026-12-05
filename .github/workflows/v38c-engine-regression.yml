@@ -15,6 +15,7 @@ on:
       - "engine/reuse-snapshot-zero-scratch"
       - "engine/cache-repeated-tint-state"
       - "engine/cache-worker-snapshot-array-views"
+      - "engine/cache-worker-tint-array-view"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -77,6 +78,7 @@ jobs:
           grep -Fq "V38-H consecutive block-state tint-source cache applied" engine-results/v38-overlay.log
           grep -Fq "V38-I worker region snapshot array views cached on load and released on clear" engine-results/v38-overlay.log
           grep -Fq "V38-J worker region tint table cached on load and released on clear" engine-results/v38-overlay.log
+          grep -Fq "V38-K mesh result encoder reuses the layer map and removes temporary reference arrays" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
