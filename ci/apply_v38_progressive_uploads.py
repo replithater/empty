@@ -928,6 +928,10 @@ tint_metadata_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintS
 tint_metadata_source = (engine_source_dir / "TintSourceMetadataCache.java").read_text()
 write(tint_metadata_rel, tint_metadata_source)
 
+tint_cursor_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintCellCursor.java"
+tint_cursor_source = (engine_source_dir / "TintCellCursor.java").read_text()
+write(tint_cursor_rel, tint_cursor_source)
+
 snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java"
 snapshot_builder = read(snapshot_builder_rel)
 snapshot_builder = replace_once(
@@ -935,6 +939,13 @@ snapshot_builder = replace_once(
     "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];",
     "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];\n\t\tfinal TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();",
     "add tint metadata cache to pooled scratch",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "final TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();",
+    """final TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();
+		final TintCellCursor tintCellCursor = new TintCellCursor();""",
+    "add reusable tint-cell cursor to scratch",
 )
 snapshot_builder = replace_once(
     snapshot_builder,
