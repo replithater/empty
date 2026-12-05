@@ -479,11 +479,6 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
          while (!this.stagedAllocationOrder.isEmpty()
                && entriesVisitedThisTurn < maxEntriesToVisitThisTurn
                && uploadsThisTurn < maxUploadsThisTurn) {
-            // Once the shared budget is spent, leave unvisited keys in queue order.
-            // Rotating no-copy entries would undo the round-robin progress made above.
-            if (budget.remainingBytes() < copyAlignment || budget.remainingAllocations() <= 0) {
-               break;
-            }
             T key = this.stagedAllocationOrder.removeFirst();
             this.stagedAllocationOrderSet.remove(key);
             ++entriesVisitedThisTurn;
@@ -513,6 +508,15 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
                   staged.close();
                }
                continue;
+            }
+
+            // Finish cancellation and zero-byte bookkeeping even when the GPU copy budget is spent.
+            // Restore the first unserved key at the front and stop, preserving the pending order.
+            if (budget.remainingBytes() < copyAlignment || budget.remainingAllocations() <= 0) {
+               staged.deferredFrames++;
+               this.stagedAllocationOrder.addFirst(key);
+               this.stagedAllocationOrderSet.add(key);
+               break;
             }
 
             long remainingBytes = allocationSize - staged.uploadedBytes;
