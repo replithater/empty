@@ -1097,27 +1097,39 @@ section_compiler = replace_once(
 )
 section_compiler = replace_once(
     section_compiler,
+    "      BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();\n      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {",
+    "      BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();\n      int workerPaletteCellBase = CenterPaletteCellCursor.FIRST_CENTER_CELL_INDEX;\n      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {",
+    "initialize the worker palette cell cursor without changing compiler loop headers",
+)
+section_compiler = replace_once(
+    section_compiler,
     "      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {",
-    "      int workerPaletteCellBase = CenterPaletteCellCursor.FIRST_CENTER_CELL_INDEX;\n      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ, workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE) {\n         int workerPaletteCellRowBase = workerPaletteCellBase;",
-    "initialize and advance the worker palette Z cell cursor",
+    "      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {\n         int workerPaletteCellRowBase = workerPaletteCellBase;\n         workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE;",
+    "advance the worker palette Z cell cursor in the loop body",
 )
 section_compiler = replace_once(
     section_compiler,
     "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY) {",
-    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY, workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE) {\n            int workerPaletteCell = workerPaletteCellRowBase;",
-    "initialize and advance the worker palette Y row cursor",
+    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY) {\n            int workerPaletteCell = workerPaletteCellRowBase;\n            workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE;",
+    "advance the worker palette Y row cursor in the loop body",
 )
 section_compiler = replace_once(
     section_compiler,
     "            for (int blockX = minBlockX; blockX < minBlockX + 16; ++blockX) {",
-    "            for (int blockX = minBlockX; blockX < minBlockX + 16; ++blockX, workerPaletteCell += CenterPaletteCellCursor.X_STRIDE) {",
-    "advance the worker palette X cell cursor",
+    "            for (int blockX = minBlockX; blockX < minBlockX + 16; ++blockX) {",
+    "retain original x-fastest worker compile loop",
 )
 section_compiler = replace_once(
     section_compiler,
     "workerRegion.getCenterPaletteIndex(blockX, blockY, blockZ)",
     "workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell)",
     "replace per-cell center palette coordinate arithmetic with cursor lookup",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);\\n                BlockState blockState =",
+    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);\\n                workerPaletteCell += CenterPaletteCellCursor.X_STRIDE;\\n                BlockState blockState =",
+    "advance the worker palette X cell cursor in the inner loop body",
 )
 write(section_compiler_rel, section_compiler)
 
