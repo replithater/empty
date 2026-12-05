@@ -1044,7 +1044,20 @@ mesh_result_codec = replace_once(
     "pos = putBuffer(out, pos, mesh.vertexBuffer());",
     "create one vertex view only when writing result bytes",
 )
+# V38-AM: ByteBufferBuilder.Result(byteBuffer) already takes a bounded slice.
+# ByteBuffer.wrap(array, offset, length) supplies the correct position/limit, so
+# making another slice here only allocates a redundant intermediate view per mesh layer.
+mesh_result_codec = replace_once(
+    mesh_result_codec,
+    "ByteBuffer view = ByteBuffer.wrap(src, off, len).slice().order(ByteOrder.nativeOrder());",
+    "ByteBuffer view = ByteBuffer.wrap(src, off, len).order(ByteOrder.nativeOrder());",
+    "reuse the Result-owned slice for external worker vertex bytes",
+)
 write(mesh_result_codec_rel, mesh_result_codec)
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_external_mesh_byte_view.py")],
+    check=True,
+)
 
 # V38-O: the codec has exactly four tint resolver rows; hold their bit counts in
 # primitive locals rather than allocating a four-element int[] for every worker job.
@@ -2413,6 +2426,7 @@ dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/Sec
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
+byte_buffer_builder = (root / "game/src/main/java/com/mojang/blaze3d/vertex/ByteBufferBuilder.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
 tint_mask_reader = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueReader.java").read_text()
 section_snapshot = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text()
@@ -2480,6 +2494,9 @@ assert "indexWriter(" not in mesh_data and "writeIndices(" not in mesh_data, "le
 assert "MeshData[] meshes = new MeshData[LAYERS.length]" not in mesh_result_codec, "temporary mesh array remains in result encoding"
 assert "ByteBuffer[] vertexBuffers = new ByteBuffer[LAYERS.length]" not in mesh_result_codec, "temporary vertex view array remains in result encoding"
 assert "mesh.vertexBufferSlice().size()" in mesh_result_codec, "result sizing must use the existing vertex result length"
+assert "ByteBuffer view = ByteBuffer.wrap(src, off, len).order(ByteOrder.nativeOrder());" in mesh_result_codec, "external mesh view must use the array range directly"
+assert "ByteBuffer.wrap(src, off, len).slice()" not in mesh_result_codec, "redundant intermediate mesh ByteBuffer slice remains"
+assert "this.externalBuffer = externalBuffer.slice().order(externalBuffer.order());" in byte_buffer_builder, "Result must retain exactly one bounded slice of external mesh bytes"
 assert "putBuffer(out, pos, mesh.vertexBuffer())" in mesh_result_codec, "result encoding must create the vertex view only in the write pass"
 assert "int[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT]" not in mesh_job_codec, "per-job tint count scratch array remains"
 assert "int tintCount0 = 0;" in mesh_job_codec and "int tintCount3 = 0;" in mesh_job_codec, "four scalar tint counters must be present"
@@ -2802,6 +2819,7 @@ print("V38 model-table coverage gate moved ahead of job serialization; inline fa
 print("V38-K translucent quad indices now use allocation-free primitive writers.")
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
+print("V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
 print("V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact carry-safe masked-wrap deltas.")
 print("V38-AF SectionSnapshotBuilder reuses the current packed cell key for block-entity candidate positions.")
