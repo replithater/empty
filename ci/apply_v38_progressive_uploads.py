@@ -1704,6 +1704,46 @@ be_lines[call_start:call_end + 1] = [
     f'{call_name}("{be_message}", {be_condition})'
 ]
 v34_guard = "\n".join(be_lines) + "\n"
+
+# V38-AE advances the packed Z field from one row base, with a static
+# BlockPos.asLong rebase only when the 26-bit Z field wraps. Preserve the V34
+# guarantee that primitive packed coordinates are used without constructing
+# one BlockPos object per sampled cell.
+packed_message = "packed coordinates avoid BlockPos object creation"
+packed_lines = v34_guard.splitlines()
+packed_message_lines = [i for i, line in enumerate(packed_lines) if packed_message in line]
+if len(packed_message_lines) != 1:
+    raise SystemExit(
+        f"expected one V34 packed-coordinate source assertion, found {len(packed_message_lines)}"
+    )
+packed_message_line = packed_message_lines[0]
+packed_call_start = -1
+packed_call_name = None
+for i in range(packed_message_line, max(-1, packed_message_line - 5), -1):
+    match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\\s*\\(", packed_lines[i])
+    if match:
+        packed_call_start = i
+        packed_call_name = match.group(1)
+        break
+if packed_call_start < 0 or packed_call_name is None:
+    raise SystemExit("could not identify V34 packed-coordinate source-guard assertion helper")
+packed_call_end = packed_message_line
+while packed_call_end < len(packed_lines) - 1 and ")" not in packed_lines[packed_call_end]:
+    packed_call_end += 1
+packed_condition = (
+    '("BlockPos.asLong(blockX, blockY, blockZ)" in builder or '
+    '("long blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);" in builder '
+    'and "blockNode += packedBlockPosZStep;" in builder '
+    'and "BlockPos.asLong(blockX, blockY, nextBlockZ)" in builder '
+    'and "blockLightReader.getLightValue(blockNode)" in builder '
+    'and "skyLightReader.getLightValue(blockNode)" in builder)) '
+    'and "new BlockPos(blockX, blockY, blockZ)" not in builder'
+)
+packed_lines[packed_call_start:packed_call_end + 1] = [
+    f'{ " " * (len(packed_lines[packed_call_start]) - len(packed_lines[packed_call_start].lstrip())) }'
+    f'{packed_call_name}("{packed_message}", {packed_condition})'
+]
+v34_guard = "\\n".join(packed_lines) + "\\n"
 write(v34_guard_rel, v34_guard)
 
 # Compile/run block-state identity-run palette ID cache test.
