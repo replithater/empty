@@ -128,6 +128,12 @@ jobs:
           python3 -m py_compile ci/test_v38_sparse_tint_row_buffer.py
           python3 ci/test_v38_sparse_tint_row_buffer.py
 
+      - name: Compile and run V38 asynchronous block-entity buffer-pool regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_block_entity_position_pool.py
+          python3 ci/test_v38_block_entity_position_pool.py
+
       - name: Compile and run V38 reusable palette-prefix regression
         run: |
           set -euo pipefail
@@ -214,6 +220,9 @@ jobs:
           grep -Fq "activeCount - next" ci/engine/TintMaskValueWriter.java
           grep -Fq "SparseTintRowBuffer.ensureCapacity" ci/apply_v38_progressive_uploads.py
           grep -Fq "PalettePrefixTest PASS" ci/engine/PalettePrefixTest.java
+          grep -Fq "BlockEntityPositionBufferPoolTest PASS" ci/engine/BlockEntityPositionBufferPoolTest.java
+          grep -Fq "BlockEntityPositionBufferPool.acquire(blockEntityPositionCount)" ci/apply_v38_progressive_uploads.py
+          grep -Fq "blockEntityPositionsTransferred" ci/apply_v38_progressive_uploads.py
           grep -Fq "paletteList.elements()" ci/apply_v38_progressive_uploads.py
           grep -Fq "blockStatePaletteCount" ci/apply_v38_progressive_uploads.py
           grep -Fq "TintResolverRowCacheTest PASS" ci/engine/TintResolverRowCacheTest.java
