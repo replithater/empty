@@ -2904,7 +2904,7 @@ assert "TintMaskValueRow lastValues;" in tint_resolver_cache and "this.lastValue
 assert "prefixCounts[byteIndex]" in tint_mask_value_row and "Integer.bitCount(maskByte & (bit - 1))" in tint_mask_value_row, "sparse tint lookup must use constant-time byte-rank metadata"
 assert "valueCount > (tintCellCount >>> 1)" in tint_mask_value_row, "dense tint rows must retain direct indexing above the density threshold"
 assert "int[] row = new int[SectionSnapshot.TINT_CELLS];" not in decode_tints_section, "worker decoder must not expand all rows to 5,832 integers"
-assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS)" in worker_region, "worker tint lookup must use cached resolver rows"
+assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS, this.tintValueRows)" in worker_region, "worker tint lookup must use the cached compact/dense row view"
 assert "this.tintResolverRowCache.reset();" in worker_region, "worker resolver cache must reset on load and clear"
 assert "private static int resolverRow(" not in worker_region, "old four-way resolver identity chain remains"
 assert "BiomeColors.GRASS_COLOR_RESOLVER" in worker_region and "BiomeColors.WATER_COLOR_RESOLVER" in worker_region, "cached resolver order must include all four tint resolvers"
