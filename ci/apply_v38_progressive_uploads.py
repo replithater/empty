@@ -1511,7 +1511,7 @@ assert "scratch.tintCellCursor" in snapshot_builder, "all sparse tint rows must 
 assert "cursor.advanceTo(tc);" in snapshot_builder, "sparse tint capture must advance coordinates incrementally"
 assert "tc % SectionSnapshot.TINT_DIM" not in snapshot_builder, "per-cell Z modulo decode remains in sparse tint capture"
 assert "tc / SectionSnapshot.TINT_DIM" not in snapshot_builder, "per-cell Y division decode remains in sparse tint capture"
-assert "TintCellCursor.java" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintCellCursor.java").read_text(), "incremental tint cursor helper was not overlaid"
+assert "final class TintCellCursor" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintCellCursor.java").read_text(), "incremental tint cursor helper was not overlaid"
 assert "resolverRow(source.biomeColorResolver())" not in snapshot_builder, "per-cell resolver identity scan remains"
 assert "source.biomeColorYOffset(state)" not in snapshot_builder, "per-cell tint offset lookup remains"
 assert "private static int resolverRow(" not in snapshot_builder, "obsolete builder-local resolver scan remains"
