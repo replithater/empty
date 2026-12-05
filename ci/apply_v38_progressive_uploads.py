@@ -879,33 +879,22 @@ dispatcher = replace_once(
     dispatcher,
     '''            if (!capped) {
                wr = this.workerResultQueue.poll();
-            } else {
-               // Over budget, only cheap error re-schedules may bypass the cap. Priority
-               // installs remain first in queue but cannot create an unbounded upload burst.
-               java.util.Iterator<SectionRenderDispatcher.WorkerResult> it = this.workerResultQueue.iterator();
-               while (it.hasNext()) {
-                  SectionRenderDispatcher.WorkerResult cand = it.next();
-                  if (cand.error) {
-                     it.remove();
-                     wr = cand;
-                     break;
-                  }
-               }
-               if (wr == null) {
-                  return; // nothing urgent — defer the rest to next frame
-               }
-            }''',
+            } else {''',
     '''            if (!capped) {
                wr = this.workerResultInstallPolicy.poll();
-            } else {
-               // Errors are held in a dedicated lane, so they bypass the successful-install cap in O(1).
-               wr = this.workerResultInstallPolicy.pollError();
-               if (wr == null) {
-                  return; // no cheap errors — defer the remaining results to next frame
-               }
-            }''',
-    "constant-time worker-result and error polling",
+            } else {''',
+    "constant-time successful worker-result poll",
 )
+
+# Replace the old linear iterator-based error bypass with an O(1) dedicated lane.
+dispatcher, error_lane_changes = re.subn(
+    r"(?s)java\\.util\\.Iterator<SectionRenderDispatcher\\.WorkerResult> it = this\\.workerResultQueue\\.iterator\\(\\);.*?if \\(wr == null\\) \\{\\s*return;[^\\n]*\\n\\s*\\}",
+    "wr = this.workerResultInstallPolicy.pollError()\\n               if (wr == null) {\\n                  return; // no cheap errors — defer the remaining results to next frame\\n               }",
+    dispatcher,
+    count=1,
+)
+if error_lane_changes != 1:
+    raise SystemExit(f"expected one worker-result error iterator to replace, found {error_lane_changes}")
 
 dispatcher = replace_once(
     dispatcher,
