@@ -1545,6 +1545,25 @@ with tempfile.TemporaryDirectory(prefix="tint-mask-idempotence-") as temp_dir:
 
 write(snapshot_builder_rel, snapshot_builder)
 
+# V38-AA changes the snapshot center predicate from a direct isAir() call to
+# the cached identity-run flag. Keep the older V34 source guard compatible
+# with both forms so the legacy regression suite continues to validate the
+# same block-entity candidate region.
+v34_guard_rel = "tools/v34-block-entity-tests/source-guards.py"
+v34_guard = read(v34_guard_rel)
+v34_guard = replace_once(
+    v34_guard,
+    'center = builder.split("if (!state.isAir() && x > 0", 1)[1].split("long blockNode", 1)[0]',
+    """center_marker = (
+    "if (!lastPaletteStateIsAir && x > 0"
+    if "if (!lastPaletteStateIsAir && x > 0" in builder
+    else "if (!state.isAir() && x > 0"
+)
+center = builder.split(center_marker, 1)[1].split("long blockNode", 1)[0]""",
+    "keep V34 block-entity source guard compatible with cached air predicate",
+)
+write(v34_guard_rel, v34_guard)
+
 # Compile/run block-state identity-run palette ID cache test.
 subprocess.run(
     ["python3", str(Path(__file__).resolve().parent / "test_v38_block_state_id_run_cache.py")],
