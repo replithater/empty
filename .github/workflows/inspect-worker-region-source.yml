@@ -35,29 +35,27 @@ jobs:
             echo "===== $FILE ====="
             sed -n '1,260p' "$FILE"
           done
-      - name: Find worker lookup call sites
+      - name: Inspect renderer chunk and mesh lookup call sites
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
           root = Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project/game/src/main/java")
-          needles = ("getCenterPaletteIndex", "getPaletteIndex", "getBlockState(", "getBrightness(", "getBlockTint(", "getFluidState(")
-          count = 0
-          for path in sorted(root.rglob("*.java")):
-              try:
-                  lines = path.read_text(errors="replace").splitlines()
-              except OSError:
-                  continue
-              hits = [i for i,line in enumerate(lines) if any(token in line for token in needles)]
-              if not hits:
-                  continue
-              print(f"===== {path.relative_to(root)} =====")
-              for i in hits:
-                  lo, hi = max(0, i-2), min(len(lines), i+3)
-                  for n in range(lo,hi):
-                      print(f"{n+1}: {lines[n]}")
-              count += len(hits)
-              if count > 200:
-                  break
-          print(f"LOOKUP_CALL_SITES={count}")
+          needles = ("getCenterPaletteIndex", "getPaletteIndex", "getBlockState(", "getBrightness(", "getBlockTint(", "getFluidState(", "getPaletteState(")
+          scopes = (root / "net/minecraft/client/renderer/chunk", root / "net/lax1dude/eaglercraft/v1_8/mesh", root / "net/minecraft/client/renderer/block")
+          for scope in scopes:
+              print(f"===== SCOPE {scope.relative_to(root)} =====")
+              for path in sorted(scope.rglob("*.java")):
+                  try:
+                      lines = path.read_text(errors="replace").splitlines()
+                  except OSError:
+                      continue
+                  hits = [i for i,line in enumerate(lines) if any(token in line for token in needles)]
+                  if not hits:
+                      continue
+                  print(f"--- {path.relative_to(root)} ---")
+                  for i in hits:
+                      lo, hi = max(0, i-5), min(len(lines), i+7)
+                      for n in range(lo,hi):
+                          print(f"{n+1}: {lines[n]}")
           PY
