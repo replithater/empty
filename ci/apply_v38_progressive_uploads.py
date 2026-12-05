@@ -834,6 +834,51 @@ mesh_data = mesh_data.replace("import it.unimi.dsi.fastutil.ints.IntConsumer;\n"
 mesh_data = mesh_data.replace("import org.apache.commons.lang3.mutable.MutableLong;\n", "")
 write(mesh_data_rel, mesh_data)
 
+# V38-M: size worker result payloads from Result metadata, then create each vertex
+# ByteBuffer view only once in the write pass. Avoid two tiny arrays per result.
+mesh_result_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java"
+mesh_result_codec = read(mesh_result_codec_rel)
+mesh_result_codec = replace_once(
+    mesh_result_codec,
+    """\t\tMeshData[] meshes = new MeshData[LAYERS.length];
+\t\tByteBuffer[] vertexBuffers = new ByteBuffer[LAYERS.length];
+""",
+    "",
+    "remove temporary mesh and vertex view arrays from result encoding",
+)
+mesh_result_codec = replace_once(
+    mesh_result_codec,
+    """\t\t\tmeshes[i] = mesh;
+\t\t\tif (mesh != null) {
+\t\t\t\tlayerMask |= (1 << i);
+\t\t\t\tByteBuffer vertex = mesh.vertexBuffer();
+\t\t\t\tvertexBuffers[i] = vertex;
+\t\t\t\t// The receiver regenerates translucent indices from vertex positions using its
+\t\t\t\t// current camera sorting. Sending the worker's stale sorted indices is dead payload.
+\t\t\t\ttotalBytes += 18 + vertex.remaining();
+\t\t\t}""",
+    """\t\t\tif (mesh != null) {
+\t\t\t\tlayerMask |= (1 << i);
+\t\t\t\t// The receiver regenerates translucent indices from vertex positions using its
+\t\t\t\t// current camera sorting. Sending the worker's stale sorted indices is dead payload.
+\t\t\t\ttotalBytes += 18 + mesh.vertexBufferSlice().size();
+\t\t\t}""",
+    "size vertex payloads without constructing ByteBuffer views",
+)
+mesh_result_codec = replace_once(
+    mesh_result_codec,
+    "\t\t\tMeshData mesh = meshes[i];",
+    "\t\t\tMeshData mesh = results.renderedLayers.get(LAYERS[i]);",
+    "read layer mesh directly during serialization",
+)
+mesh_result_codec = replace_once(
+    mesh_result_codec,
+    "pos = putBuffer(out, pos, vertexBuffers[i]);",
+    "pos = putBuffer(out, pos, mesh.vertexBuffer());",
+    "create one vertex view only when writing result bytes",
+)
+write(mesh_result_codec_rel, mesh_result_codec)
+
 # Compile/run exact short/int index sequence tests for both native and ByteBuffer writers.
 subprocess.run(
     ["python3", str(Path(__file__).resolve().parent / "test_v38_mesh_sort_index_writer.py")],
@@ -1551,6 +1596,7 @@ staging = (root / "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.ja
 uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java").read_text()
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
+mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
 
 assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
@@ -1579,6 +1625,10 @@ assert "MeshSortIndexWriter.writeToBuffer(target, sorting.sort(this.centroids),"
 assert "MutableLong" not in mesh_data, "per-sort mutable-long allocation remains"
 assert "IntConsumer" not in mesh_data, "per-index consumer lambda remains"
 assert "indexWriter(" not in mesh_data and "writeIndices(" not in mesh_data, "legacy callback-based index writer remains"
+assert "MeshData[] meshes = new MeshData[LAYERS.length]" not in mesh_result_codec, "temporary mesh array remains in result encoding"
+assert "ByteBuffer[] vertexBuffers = new ByteBuffer[LAYERS.length]" not in mesh_result_codec, "temporary vertex view array remains in result encoding"
+assert "mesh.vertexBufferSlice().size()" in mesh_result_codec, "result sizing must use the existing vertex result length"
+assert "putBuffer(out, pos, mesh.vertexBuffer())" in mesh_result_codec, "result encoding must create the vertex view only in the write pass"
 assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
 coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
 job_encode = dispatcher.index("jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;")
@@ -1648,4 +1698,5 @@ print("V38 incremental tint-cell coordinate cursor applied to sparse tint captur
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
 print("V38-K translucent quad indices now use allocation-free primitive writers.")
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
+print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
