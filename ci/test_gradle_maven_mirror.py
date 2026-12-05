@@ -18,6 +18,8 @@ required_script_markers = (
     "gradle.beforeProject",
     "gradle.afterProject",
     'settings.pluginManagement.repositories',
+    'repositories.gradlePluginPortal()',
+    'Gradle Central Plugin Repository',
     'settings.dependencyResolutionManagement.repositories',
     'project.buildscript.repositories',
     'project.repositories',
