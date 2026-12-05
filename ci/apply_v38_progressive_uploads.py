@@ -795,6 +795,20 @@ new_close = '''   @Override
       this.nodes.clear();
    }'''
 uber = replace_once(uber, old_close, new_close, "UberGpuBuffer.close")
+
+# When no staged entry remains, the skip set is already considered safe to clear.
+# Clear its matching cancellation tombstones too, otherwise idle arenas retain removed keys.
+uber = replace_once(
+    uber,
+    """      if (this.stagedAllocations.isEmpty()) {
+         this.skippedStagedAllocations.clear();
+      }""",
+    """      if (this.stagedAllocations.isEmpty()) {
+         this.skippedStagedAllocations.clear();
+         this.stagedAllocationCancellationOrder.clear();
+      }""",
+    "release stale cancellation tombstones when arena is idle",
+)
 old_record = '''   private record StagedAllocationEntry<T>(StagingBuffer.BufferHandle buffer, UberGpuBuffer.@Nullable UploadCallback<T> callback) implements AutoCloseable {
       @Override
       public void close() {
@@ -2263,6 +2277,34 @@ public final class ProgressiveUploadTest {
       check(emptyMeshStaging.liveHandles() == 0,
          "all zero-byte staging handles release after bounded cleanup");
 
+      // Idle arenas clear skip markers and their queued tombstones together.
+      // Otherwise stale cancellation keys consume bounded cleanup turns later.
+      StagingBuffer idleCancelStaging = new StagingBuffer();
+      UberGpuBuffer<String> idleCancelArena =
+         new UberGpuBuffer<>("idle-cancel-cleanup", 1, 16 * 1024 * 1024, 1, idleCancelStaging);
+      for (int i = 0; i < 129; ++i) {
+         idleCancelArena.removeAllocation("never-staged-" + i);
+      }
+      check(idleCancelArena.eaglerStagedAllocationCount() == 0,
+         "idle cancellation setup has no staged meshes");
+      idleCancelArena.releaseCompletelyFreeHeaps();
+      List<String> idleCancelCallbacks = new ArrayList<>();
+      for (int i = 0; i < 9; ++i) {
+         String key = "fresh-cancel-" + i;
+         check(idleCancelArena.addAllocation(key, idleCancelCallbacks::add, bytes(256)),
+            "stage fresh post-idle cancellation " + i);
+         idleCancelArena.removeAllocation(key);
+      }
+      try (StagingBuffer.Uploader uploader = idleCancelStaging.startUploading()) {
+         idleCancelArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 1);
+      }
+      check(idleCancelArena.eaglerStagedAllocationCount() == 0,
+         "fresh cancellations are not delayed behind old idle-arena tombstones");
+      check(idleCancelStaging.liveHandles() == 0,
+         "fresh cancellation handles close in the first bounded maintenance turn");
+      check(idleCancelCallbacks.isEmpty(),
+         "fresh cancelled entries do not invoke callbacks");
+
       // A failed GPU copy must requeue its staged mesh instead of orphaning it.
       StagingBuffer failureStaging = new StagingBuffer();
       UberGpuBuffer<String> failureArena =
@@ -2604,6 +2646,12 @@ assert "simulated staging-copy failure" in (root / "tools/v37-gpu-upload-budget-
 assert "cancelled entry behind blocked uploads is reclaimed without GPU budget" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "budget-free cancellation regression is missing"
 assert "cancellation turn " in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "large cancellation batches must be tested against actual UberGpuBuffer"
 assert "zero-byte queue scan turn " in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "actual UberGpuBuffer queue scans must be bounded even for no-copy mesh cleanup"
+release_free_start = uber.index("public boolean releaseCompletelyFreeHeaps()")
+release_free_end = uber.index("private static <T,", release_free_start)
+release_free_method = uber[release_free_start:release_free_end]
+assert "this.skippedStagedAllocations.clear();" in release_free_method
+assert "this.stagedAllocationCancellationOrder.clear();" in release_free_method, "idle arena cleanup must release matching cancellation tombstones"
+assert "fresh cancellations are not delayed behind old idle-arena tombstones" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "idle cancellation tombstones require an integration regression"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
