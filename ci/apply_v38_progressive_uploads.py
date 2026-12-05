@@ -1180,6 +1180,23 @@ snapshot_builder, light_writer_changes = re.subn(
 )
 if light_writer_changes != 1:
     raise SystemExit(f"expected one packed-light writer to replace, found {light_writer_changes}")
+# V38-N: hoist section world X/Y calculations out of the inner cell loop.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {
+\t\t\tfor (int y = 0; y < SectionSnapshot.VOLUME_DIM; ++y) {
+\t\t\t\tfor (int z = 0; z < SectionSnapshot.VOLUME_DIM; ++z, ++cell) {
+\t\t\t\t\tint blockX = volOriginX + x;
+\t\t\t\t\tint blockY = volOriginY + y;
+\t\t\t\t\tint blockZ = volOriginZ + z;""",
+    """\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {
+\t\t\tint blockX = volOriginX + x;
+\t\t\tfor (int y = 0; y < SectionSnapshot.VOLUME_DIM; ++y) {
+\t\t\t\tint blockY = volOriginY + y;
+\t\t\t\tfor (int z = 0; z < SectionSnapshot.VOLUME_DIM; ++z, ++cell) {
+\t\t\t\t\tint blockZ = volOriginZ + z;""",
+    "hoist world X and Y coordinates to their invariant loop levels",
+)
 write(snapshot_builder_rel, snapshot_builder)
 
 # Compile/run tint-source list identity and resolver/offset metadata cache regressions.
@@ -1636,6 +1653,13 @@ assert coverage_check < job_encode, "table coverage must be established before a
 assert "jobBytes = MeshJobCodec.encode(snapshot);" not in dispatcher, "unconditional snapshot serialization remains on inline fallback path"
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
+x_loop = snapshot_builder.index("for (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x)")
+x_value = snapshot_builder.index("int blockX = volOriginX + x;", x_loop)
+y_loop = snapshot_builder.index("for (int y = 0; y < SectionSnapshot.VOLUME_DIM; ++y)", x_loop)
+y_value = snapshot_builder.index("int blockY = volOriginY + y;", y_loop)
+z_loop = snapshot_builder.index("for (int z = 0; z < SectionSnapshot.VOLUME_DIM; ++z, ++cell)", y_loop)
+z_value = snapshot_builder.index("int blockZ = volOriginZ + z;", z_loop)
+assert x_loop < x_value < y_loop < y_value < z_loop < z_value, "world coordinates must be computed at their outermost invariant loop level"
 snapshot_build_start = snapshot_builder.index("public static SectionSnapshot build(")
 snapshot_build_end = snapshot_builder.index("static int[] captureTintValues(", snapshot_build_start)
 snapshot_build_method = snapshot_builder[snapshot_build_start:snapshot_build_end]
@@ -1699,4 +1723,5 @@ print("V38 model-table coverage gate moved ahead of job serialization; inline fa
 print("V38-K translucent quad indices now use allocation-free primitive writers.")
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
+print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
