@@ -101,6 +101,12 @@ jobs:
           python3 -m py_compile ci/test_v38_volume_cell_bounds.py
           python3 ci/test_v38_volume_cell_bounds.py
 
+      - name: Compile and run V38 worker center-origin equivalence regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_section_center_index.py
+          python3 ci/test_v38_section_center_index.py
+
       - name: Compile and run V38 BufferBuilder vertex-boundary regression
         run: |
           set -euo pipefail
