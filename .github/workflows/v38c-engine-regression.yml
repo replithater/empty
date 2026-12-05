@@ -119,7 +119,7 @@ jobs:
           grep -Fq "V38-P worker volume and tint lookups combine the negative coordinate checks" engine-results/v38-overlay.log
           grep -Fq "TintMaskIdempotenceTest PASS cells=5832 writes=71328 comparisons=192" engine-results/v38-overlay.log
           grep -Fq "TintMaskCounterTest PASS rows=4 cells=5832 repeatedAndRandomWrites=true exactCounts=true" engine-results/v38-overlay.log
-          grep -Fq "V38-AN SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes" engine-results/v38-overlay.log
+          grep -Fq "V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes" engine-results/v38-overlay.log
           grep -Fq "TintMaskValueWriterTest PASS cells=5832 patterns=6 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
           grep -Fq "BufferBuilderVertexBoundaryTest PASS cases=24" engine-results/v38-overlay.log
           grep -Fq "V38-AJ BufferBuilder skips completed non-line endLastVertex no-ops while preserving incomplete validation and line duplication" engine-results/v38-overlay.log
