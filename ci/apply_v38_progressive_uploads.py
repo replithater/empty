@@ -1343,6 +1343,7 @@ write(runner_rel, runner)
 guards_rel = "tools/v37-gpu-upload-budget-tests/source-guards.py"
 guards = r'''#!/usr/bin/env python3
 from pathlib import Path
+import re
 
 root = Path(__file__).resolve().parents[2]
 budget = (root / "game/src/main/java/com/mojang/blaze3d/vertex/GpuUploadBudget.java").read_text()
