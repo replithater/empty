@@ -1104,13 +1104,13 @@ section_compiler = replace_once(
 section_compiler = replace_once(
     section_compiler,
     "      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {",
-    "      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {\n         int workerPaletteCellRowBase = workerPaletteCellBase;\n         workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE;",
+    "      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {\n         int workerPaletteCellRowBase = workerPaletteCellBase;\n         if (workerRegion != null) {\n            workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE;\n         }",
     "advance the worker palette Z cell cursor in the loop body",
 )
 section_compiler = replace_once(
     section_compiler,
     "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY) {",
-    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY) {\n            int workerPaletteCell = workerPaletteCellRowBase;\n            workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE;",
+    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY) {\n            int workerPaletteCell = workerPaletteCellRowBase;\n            if (workerRegion != null) {\n               workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE;\n            }",
     "advance the worker palette Y row cursor in the loop body",
 )
 section_compiler = replace_once(
@@ -1127,9 +1127,21 @@ section_compiler = replace_once(
 )
 section_compiler = replace_once(
     section_compiler,
-    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);",
-    "int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);\n                workerPaletteCell += CenterPaletteCellCursor.X_STRIDE;",
-    "advance the worker palette X cell cursor in the inner loop body",
+    """int paletteIndex = workerRegion == null ? -1 : workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);
+                workerPaletteCell += CenterPaletteCellCursor.X_STRIDE;
+                BlockState blockState = workerRegion == null ? region.getBlockState(pos)
+                   : workerRegion.getPaletteState(paletteIndex);""",
+    """int paletteIndex;
+                BlockState blockState;
+                if (workerRegion == null) {
+                   paletteIndex = -1;
+                   blockState = region.getBlockState(pos);
+                } else {
+                   paletteIndex = workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell);
+                   workerPaletteCell += CenterPaletteCellCursor.X_STRIDE;
+                   blockState = workerRegion.getPaletteState(paletteIndex);
+                }""",
+    "keep palette cursor work on the worker compile path only",
 )
 write(section_compiler_rel, section_compiler)
 
