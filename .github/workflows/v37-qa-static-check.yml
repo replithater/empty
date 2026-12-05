@@ -101,6 +101,12 @@ jobs:
           python3 -m py_compile ci/test_v38_tint_mask_value_reader.py
           python3 ci/test_v38_tint_mask_value_reader.py
 
+      - name: Compile and run V38 map keySet iteration-order regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_map_keyset_iteration.py
+          python3 ci/test_v38_map_keyset_iteration.py
+
       - name: Verify required gameplay and benchmark cases remain present
         run: |
           set -euo pipefail
@@ -129,6 +135,7 @@ jobs:
           grep -Fq "TintMaskValueWriterTest PASS" ci/engine/TintMaskValueWriterTest.java
           grep -Fq "TintResolverRowCacheTest PASS" ci/engine/TintResolverRowCacheTest.java
           grep -Fq "TintMaskValueReaderTest PASS" ci/engine/TintMaskValueReaderTest.java
+          grep -Fq "MapKeySetIterationTest PASS" ci/engine/MapKeySetIterationTest.java
           grep -Fq "Int2ObjectOpenHashMap" ci/apply_v38_progressive_uploads.py
           grep -Fq "workerInFlight.put(jobId, this)" ci/apply_v38_progressive_uploads.py
           grep -Fq "CHUNK_SECTION_LAYERS = ChunkSectionLayer.values()" ci/apply_v38_progressive_uploads.py
