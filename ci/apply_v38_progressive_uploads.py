@@ -2267,8 +2267,9 @@ runner = replace_once(
     runner,
     '''  "$ROOT/tools/v37-gpu-upload-budget-tests/ActualUberGpuBufferTest.java"''',
     '''  "$ROOT/tools/v37-gpu-upload-budget-tests/ActualUberGpuBufferTest.java" \\
+  "$ROOT/game/src/main/java/com/mojang/blaze3d/vertex/StagedUploadQueueWalkPolicy.java" \\
   "$ROOT/tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java"''',
-    "include progressive upload test in javac command",
+    "include staged queue policy and progressive upload test in javac command",
 )
 runner = replace_once(
     runner,
@@ -2279,6 +2280,8 @@ java -cp "$TMP" ProgressiveUploadTest
 python3''',
     "run progressive upload test",
 )
+if "StagedUploadQueueWalkPolicy.java" not in runner:
+    raise SystemExit("V37 GPU upload test javac command must compile the staged queue-walk policy")
 write(runner_rel, runner)
 
 # Keep source guards aligned with the intended V38 contract rather than V37's oversized exception.
