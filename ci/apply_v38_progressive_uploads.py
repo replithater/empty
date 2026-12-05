@@ -1599,6 +1599,13 @@ snapshot_builder = replace_once(
     "advance packed BlockPos Z field and rebase on mask wrap",
 )
 
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "scratch.blockEntityPositions.add(BlockPos.asLong(blockX, blockY, blockZ));",
+    "scratch.blockEntityPositions.add(blockNode);",
+    "reuse current packed light key for block-entity candidate position",
+)
+
 # V38-Q: setting an already-set tint mask bit is idempotent. Avoid a separate
 # read/branch before the byte OR in the active per-cell snapshot tint loop.
 snapshot_builder = replace_once(
@@ -2269,6 +2276,8 @@ assert "blockNode += packedBlockPosZStep;" in snapshot_scan, "normal Z steps mus
 assert "BlockPos.asLong(blockX, blockY, nextBlockZ)" in snapshot_scan, "wrapped Z field must rebase without carrying into X"
 assert "long blockNode = BlockPos.asLong(blockX, blockY, blockZ);" not in snapshot_scan, "per-cell BlockPos.asLong call remains"
 assert "blockLightReader.getLightValue(blockNode)" in snapshot_scan and "skyLightReader.getLightValue(blockNode)" in snapshot_scan, "both light layers must share the same incremental key"
+assert "scratch.blockEntityPositions.add(blockNode);" in snapshot_scan, "block-entity positions must reuse the current packed cell key"
+assert "scratch.blockEntityPositions.add(BlockPos.asLong(blockX, blockY, blockZ));" not in snapshot_scan, "duplicate block-entity position packing remains"
 assert "lastPaletteIndex = paletteMap.get(paletteId);" in snapshot_scan, "palette map lookup must occur on state identity changes"
 assert snapshot_scan.count("lastPaletteIndex = paletteMap.get(paletteId);") == 1, "palette index lookup must have one identity-run cache site"
 assert "indices[cell] = lastPaletteIndex;" in snapshot_scan, "snapshot cell must use the cached palette index"
@@ -2335,6 +2344,7 @@ print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
 print("V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact masked-wrap rebasing.")
+print("V38-AF SectionSnapshotBuilder reuses the current packed cell key for block-entity candidate positions.")
 print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
