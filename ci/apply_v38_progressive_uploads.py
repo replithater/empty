@@ -400,12 +400,43 @@ staging = replace_once(
     "StagingBuffer.Uploader.copyTo overload",
 )
 
+staging = replace_once(
+    staging,
+    '''      @Override
+      public void close() {
+         MemoryUtil.memFree(this.stagingBuffer);
+      }''',
+    '''      @Override
+      public void close() {
+         if (this.overflowBuffer != null) {
+            MemoryUtil.memFree(this.overflowBuffer);
+            this.overflowBuffer = null;
+            this.overflowWriteOffset = 0;
+         }
+         MemoryUtil.memFree(this.stagingBuffer);
+      }''',
+    "release CPU overflow arena native memory",
+)
+
 write(staging_rel, staging)
 
 
 # 3. Replace whole-allocation uploads with persistent, budgeted upload cursors.
 uber_rel = "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
 uber = read(uber_rel)
+
+# Maintain a per-arena round-robin cursor independent of hash-map iteration order.
+staged_map_fields = list(re.finditer(
+    r"(?m)^[ \t]*private final [^\n]*stagedAllocations[^\n]*;$", uber
+))
+if len(staged_map_fields) != 1:
+    raise SystemExit(f"expected one stagedAllocations field, found {len(staged_map_fields)}")
+staged_fields_end = staged_map_fields[0].end()
+uber = uber[:staged_fields_end] + """
+   private final java.util.ArrayDeque<T> stagedAllocationOrder = new java.util.ArrayDeque<>();
+   private final java.util.HashSet<T> stagedAllocationOrderSet = new java.util.HashSet<>();
+   private final java.util.ArrayDeque<T> stagedAllocationDeferredOrder = new java.util.ArrayDeque<>();""" + uber[staged_fields_end:]
+
 old_add = '''   public <U extends T> boolean addAllocation(final U allocationKey, final UberGpuBuffer.UploadCallback<U> callback, final ByteBuffer buffer) {
       StagingBuffer.BufferHandle handle = this.stagingBuffer.tryAppend(buffer);
       if (handle == null) {
@@ -431,6 +462,7 @@ new_add = '''   public <U extends T> boolean addAllocation(final U allocationKey
       UberGpuBuffer.StagedAllocationEntry<? extends T> oldEntry =
          (UberGpuBuffer.StagedAllocationEntry<? extends T>)this.stagedAllocations.put(allocationKey, entry);
       this.skippedStagedAllocations.remove(allocationKey);
+      this.enqueueStagedAllocation(allocationKey);
       if (oldEntry != null) {
          this.releasePendingAllocation(oldEntry);
          oldEntry.close();
@@ -460,19 +492,27 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
       int copyAlignment = this.stagingBuffer.copyAlignment();
 
       try (Zone var22 = Profiler.get().zone("uploadStagedAllocations")) {
-         ObjectIterator<Entry<T, UberGpuBuffer.StagedAllocationEntry<? extends T>>> iterator =
-            this.stagedAllocations.entrySet().iterator();
+         int entriesVisitedThisTurn = 0;
+         int maxEntriesToVisitThisTurn = this.stagedAllocationOrder.size();
 
-         while (iterator.hasNext() && uploadsThisTurn < maxUploadsThisTurn) {
-            Entry<T, UberGpuBuffer.StagedAllocationEntry<? extends T>> entry = iterator.next();
-            T key = entry.getKey();
+         try {
+            while (!this.stagedAllocationOrder.isEmpty()
+                  && entriesVisitedThisTurn < maxEntriesToVisitThisTurn
+                  && uploadsThisTurn < maxUploadsThisTurn) {
+            T key = this.stagedAllocationOrder.removeFirst();
+            this.stagedAllocationOrderSet.remove(key);
+            ++entriesVisitedThisTurn;
+            UberGpuBuffer.StagedAllocationEntry<? extends T> staged = this.stagedAllocations.get(key);
+            if (staged == null) {
+               continue;
+            }
+            try {
             boolean skipped = this.skippedStagedAllocations.contains(key);
-            UberGpuBuffer.StagedAllocationEntry<? extends T> staged = entry.getValue();
             long allocationSize = staged.buffer.size();
 
             // Cancellation drains staging ownership without spending the frame's GPU-copy budget.
             if (skipped) {
-               iterator.remove();
+               this.stagedAllocations.remove(key);
                this.skippedStagedAllocations.remove(key);
                this.releasePendingAllocation(staged);
                staged.close();
@@ -481,13 +521,22 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
 
             // Empty meshes still complete their replacement without issuing an invalid zero-byte copy.
             if (allocationSize == 0L) {
-               iterator.remove();
+               this.stagedAllocations.remove(key);
                this.freeAllocation(key);
                try {
                   runCallbackUnchecked(key, staged);
                } finally {
                   staged.close();
                }
+               continue;
+            }
+
+            // Keep scanning for cancellation and empty meshes after the GPU budget is spent.
+            // Defer ordinary uploads in reusable scratch storage, then restore their order at
+            // the front so keys already served this turn remain rotated behind them.
+            if (budget.remainingBytes() < copyAlignment || budget.remainingAllocations() <= 0) {
+               staged.deferredFrames++;
+               this.stagedAllocationDeferredOrder.addLast(key);
                continue;
             }
 
@@ -498,6 +547,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
             }
             if (copyBytes <= 0L || !budget.canUpload(copyBytes)) {
                staged.deferredFrames++;
+               this.enqueueStagedAllocation(key);
                continue;
             }
 
@@ -529,6 +579,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
                }
                if (allocation == null) {
                   staged.deferredFrames++;
+                  this.enqueueStagedAllocation(key);
                   continue;
                }
                staged.pendingAllocation = allocation;
@@ -544,7 +595,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
             uploadsThisTurn++;
 
             if (staged.uploadedBytes == allocationSize) {
-               iterator.remove();
+               this.stagedAllocations.remove(key);
                staged.pendingAllocation = null;
                this.freeAllocation(key);
                this.allocationMap.put(key, pending);
@@ -556,6 +607,24 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
                }
             } else {
                staged.deferredFrames++;
+               this.enqueueStagedAllocation(key);
+            }
+            } catch (RuntimeException | Error failure) {
+               // Device/encoder failures must not orphan a still-live staged result.
+               if (this.stagedAllocations.containsKey(key)) {
+                  this.enqueueStagedAllocation(key);
+               }
+               throw failure;
+            }
+            }
+         } finally {
+            // Restore deferred keys in reverse-pop/front-add order to preserve their original FIFO order.
+            while (!this.stagedAllocationDeferredOrder.isEmpty()) {
+               T deferredKey = this.stagedAllocationDeferredOrder.removeLast();
+               if (this.stagedAllocations.containsKey(deferredKey)
+                     && this.stagedAllocationOrderSet.add(deferredKey)) {
+                  this.stagedAllocationOrder.addFirst(deferredKey);
+               }
             }
          }
       }
@@ -563,6 +632,9 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
       // Do not release completely-free heaps while staged replacements remain deferred.
       if (this.stagedAllocations.isEmpty()) {
          this.skippedStagedAllocations.clear();
+         this.stagedAllocationOrder.clear();
+         this.stagedAllocationOrderSet.clear();
+         this.stagedAllocationDeferredOrder.clear();
          return this.releaseCompletelyFreeHeaps() || newHeapCreatedOrDestroyed;
       }
       return newHeapCreatedOrDestroyed;
@@ -572,7 +644,13 @@ uber = uber[:method_start] + progressive_method + uber[method_end:]
 
 # Add the pending-allocation release helper beside the existing allocation lookup API.
 lookup_anchor = '''   public TlsfAllocator.@Nullable Allocation getAllocation(final T allocationKey) {'''
-release_helper = '''   private void releasePendingAllocation(final UberGpuBuffer.StagedAllocationEntry<?> staged) {
+release_helper = '''   private void enqueueStagedAllocation(final T key) {
+      if (this.stagedAllocationOrderSet.add(key)) {
+         this.stagedAllocationOrder.addLast(key);
+      }
+   }
+
+   private void releasePendingAllocation(final UberGpuBuffer.StagedAllocationEntry<?> staged) {
       TlsfAllocator.Allocation allocation = staged.pendingAllocation;
       if (allocation == null) {
          return;
@@ -661,6 +739,9 @@ new_close = '''   @Override
       }
       this.stagedAllocations.clear();
       this.skippedStagedAllocations.clear();
+      this.stagedAllocationOrder.clear();
+      this.stagedAllocationOrderSet.clear();
+      this.stagedAllocationDeferredOrder.clear();
       this.allocationMap.clear();
       this.allocatedBytes = 0L;
 
@@ -837,6 +918,7 @@ public class StagingBuffer {
    private int liveHandles;
    private int copies;
    private long copiedBytes;
+   private boolean failNextCopy;
    private long lastSourceOffset;
    private long lastDestinationOffset;
 
@@ -852,6 +934,7 @@ public class StagingBuffer {
    public long copiedBytes() { return copiedBytes; }
    public long lastSourceOffset() { return lastSourceOffset; }
    public long lastDestinationOffset() { return lastDestinationOffset; }
+   public void failNextCopy() { failNextCopy = true; }
 
    public class BufferHandle implements AutoCloseable {
       final long n;
@@ -878,6 +961,10 @@ public class StagingBuffer {
             long sourceOffset, long copySize) {
          if (handle.closed || sourceOffset < 0L || copySize < 0L
                || sourceOffset + copySize > handle.size()) throw new IllegalArgumentException();
+         if (failNextCopy) {
+            failNextCopy = false;
+            throw new IllegalStateException("simulated staging-copy failure");
+         }
          copies++;
          copiedBytes += copySize;
          lastSourceOffset = sourceOffset;
@@ -1066,8 +1153,96 @@ public final class ProgressiveUploadTest {
       check(staging.liveHandles() == 0, "cancelled staging handle is released");
       check(callbacks.size() == beforeCancelCallbacks, "cancelled upload does not fire callback");
 
+      // A cancelled key behind an unserviceable key must still release its staging handle.
+      StagingBuffer cleanupStaging = new StagingBuffer();
+      UberGpuBuffer<String> cleanupArena =
+         new UberGpuBuffer<>("cleanup-round-robin", 1, 16 * 1024 * 1024, 1, cleanupStaging);
+      check(cleanupArena.addAllocation("cleanup-A", null, bytes(2 * 1024 * 1024)),
+         "stage first cleanup mesh");
+      check(cleanupArena.addAllocation("cleanup-B", null, bytes(2 * 1024 * 1024)),
+         "stage blocked cleanup mesh");
+      check(cleanupArena.addAllocation("cleanup-C", null, bytes(2 * 1024 * 1024)),
+         "stage cancelled cleanup mesh");
+      try (StagingBuffer.Uploader uploader = cleanupStaging.startUploading()) {
+         cleanupArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(1024 * 1024, 1), 4);
+      }
+      check(cleanupArena.eaglerStagedAllocationCount() == 3,
+         "round-robin cleanup test leaves three staged entries");
+      cleanupArena.removeAllocation("cleanup-C");
+      try (StagingBuffer.Uploader uploader = cleanupStaging.startUploading()) {
+         cleanupArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 4);
+      }
+      check(cleanupArena.eaglerStagedAllocationCount() == 2,
+         "cancelled entry behind blocked uploads is reclaimed without GPU budget");
+      check(cleanupStaging.liveHandles() == 2,
+         "only the two non-cancelled staging handles remain live");
+
+      // A failed GPU copy must requeue its staged mesh instead of orphaning it.
+      StagingBuffer failureStaging = new StagingBuffer();
+      UberGpuBuffer<String> failureArena =
+         new UberGpuBuffer<>("failure-round-robin", 1, 16 * 1024 * 1024, 1, failureStaging);
+      List<String> failureCallbacks = new ArrayList<>();
+      check(failureArena.addAllocation("failure-A", failureCallbacks::add, bytes(1024)),
+         "stage first failure-recovery mesh");
+      check(failureArena.addAllocation("failure-B", failureCallbacks::add, bytes(1024)),
+         "stage second failure-recovery mesh");
+      failureStaging.failNextCopy();
+      boolean copyFailed = false;
+      try (StagingBuffer.Uploader uploader = failureStaging.startUploading()) {
+         failureArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(4096, 2), 2);
+      } catch (IllegalStateException expected) {
+         copyFailed = true;
+      }
+      check(copyFailed, "injected staging copy failure is observed");
+      check(failureArena.eaglerStagedAllocationCount() == 2,
+         "copy failure retains both staged records");
+      for (int frame = 0; frame < 2; ++frame) {
+         try (StagingBuffer.Uploader uploader = failureStaging.startUploading()) {
+            failureArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(4096, 2), 2);
+         }
+      }
+      check(failureArena.eaglerStagedAllocationCount() == 0,
+         "failed and subsequent staged uploads drain after recovery");
+      check(failureCallbacks.size() == 2, "each recovered mesh callback fires once");
+
+      // Two large meshes in the same arena must both receive a slice within two turns.
+      // A fixed-start map iterator repeatedly services the same first entry and fails this test.
+      StagingBuffer roundRobinStaging = new StagingBuffer();
+      UberGpuBuffer<String> roundRobinArena =
+         new UberGpuBuffer<>("round-robin", 1, 16 * 1024 * 1024, 1, roundRobinStaging);
+      List<String> roundRobinCallbacks = new ArrayList<>();
+      check(roundRobinArena.addAllocation("mesh-A", roundRobinCallbacks::add, bytes(2 * 1024 * 1024)),
+         "stage first round-robin mesh");
+      check(roundRobinArena.addAllocation("mesh-B", roundRobinCallbacks::add, bytes(2 * 1024 * 1024)),
+         "stage second round-robin mesh");
+
+      for (int turn = 1; turn <= 2; ++turn) {
+         GpuUploadBudget turnBudget = new GpuUploadBudget(1024 * 1024, 1);
+         try (StagingBuffer.Uploader uploader = roundRobinStaging.startUploading()) {
+            roundRobinArena.uploadStagedAllocations(device, uploader, turnBudget, 4);
+         }
+         check(turnBudget.uploadedAllocations() == 1, "one mesh slice is copied per round-robin turn");
+         check(roundRobinArena.eaglerPartialUploadCount() == turn,
+            "each turn advances a different staged mesh before either consumes the whole arena budget");
+      }
+
+      // Finish the remaining slices and assert both replacements complete exactly once.
+      for (int turn = 0; turn < 2; ++turn) {
+         GpuUploadBudget turnBudget = new GpuUploadBudget(1024 * 1024, 1);
+         try (StagingBuffer.Uploader uploader = roundRobinStaging.startUploading()) {
+            roundRobinArena.uploadStagedAllocations(device, uploader, turnBudget, 4);
+         }
+      }
+      check(roundRobinArena.eaglerStagedAllocationCount() == 0,
+         "round-robin arena drains both staged meshes");
+      check(roundRobinCallbacks.size() == 2, "both round-robin mesh callbacks fire once");
+      check(roundRobinArena.getAllocation("mesh-A") != null
+         && roundRobinArena.getAllocation("mesh-B") != null,
+         "both round-robin mesh replacements become live");
+
       System.out.println("ProgressiveUploadTest PASS copies=" + staging.copies()
-         + " copiedBytes=" + staging.copiedBytes());
+         + " copiedBytes=" + staging.copiedBytes()
+         + " perArenaRoundRobin=true");
    }
 }
 '''
@@ -1109,6 +1284,8 @@ assert "remainingBytes()" in budget and "remainingAllocations()" in budget, "str
 assert "copyAlignment()" in staging, "staging backends must declare GPU-copy alignment"
 assert "tryAppendOverflow" in staging and "maxOverflowBytes" in staging, "bounded CPU staging overflow is missing"
 assert "copyOverflowTo" in staging, "CPU overflow copy path is missing"
+assert "MemoryUtil.memFree(this.overflowBuffer)" in staging, "CPU overflow native memory must be released on close"
+assert "this.overflowBuffer = null" in staging, "closed CPU overflow arena must drop its retained direct-buffer reference"
 assert "public void copyTo(final StagingBuffer.BufferHandle srcBuffer, final GpuBuffer dstBuffer," in staging, "subrange staging copy overload missing"
 assert "staged.uploadedBytes" in uber, "progressive cursor missing"
 assert "staged.pendingAllocation" in uber, "replacement allocation must remain private until complete"
@@ -1121,8 +1298,18 @@ assert "this.gpuUploadArenaCursor" in dispatcher, "rotating upload-lane start mu
 assert "WorkerResultInstallPolicy" in dispatcher, "bounded priority result installation policy missing"
 assert "DEFAULT_MAX_PRIORITY_BURST" in dispatcher, "bounded urgent install burst missing"
 assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset on dispose missing"
-print("V38 progressive upload and V38-B result fairness source guards PASS")
+assert "stagedAllocationOrder" in uber, "per-arena staged-upload round-robin queue missing"
+assert "enqueueStagedAllocation(key)" in uber, "deferred staged meshes must rotate to the queue tail"
+assert "entriesVisitedThisTurn" in uber, "staged-upload work must be bounded per turn"
+assert "budget.remainingBytes() < copyAlignment" in uber, "exhausted upload budget must stop scanning without rotating unserved keys"
+assert "budget.remainingAllocations() <= 0" in uber, "copy-count exhaustion must stop queue churn"
+assert "stagedAllocationDeferredOrder" in uber, "no-copy cleanup must continue after upload budget exhaustion"
+assert "this.stagedAllocationDeferredOrder.removeLast()" in uber, "deferred keys must be restored in stable FIFO order"
+assert "catch (RuntimeException | Error failure)" in uber, "failed uploads must requeue their live staged records"
+assert "simulated staging-copy failure" in (root / "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text(), "upload exception recovery regression is missing"
+assert "cancelled entry behind blocked uploads is reclaimed without GPU budget" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "budget-free cancellation regression is missing"
+print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
 
-print("V38 progressive GPU uploads and bounded worker-result fairness applied.")
+print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
