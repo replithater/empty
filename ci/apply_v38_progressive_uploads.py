@@ -933,7 +933,7 @@ snapshot_builder = read(snapshot_builder_rel)
 snapshot_builder = replace_once(
     snapshot_builder,
     "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];",
-    "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];\\n\\t\\tfinal TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();",
+    "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];\n\t\tfinal TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();",
     "add tint metadata cache to pooled scratch",
 )
 snapshot_builder = replace_once(
