@@ -1140,6 +1140,22 @@ dispatcher = replace_once(
 )
 dispatcher = replace_once(
     dispatcher,
+    """for (Entry<ChunkSectionLayer, MeshData> entry : results.renderedLayers.entrySet()) {
+                  MeshData meshData = entry.getValue();""",
+    """for (ChunkSectionLayer layer : results.renderedLayers.keySet()) {
+                  MeshData meshData = results.renderedLayers.get(layer);""",
+    "iterate rendered layer keys without allocating entry wrappers",
+)
+dispatcher = replace_once(
+    dispatcher,
+    "entry.getKey(), compiledSectionMesh, meshData.vertexBuffer(), meshData.indexBuffer()",
+    "layer, compiledSectionMesh, meshData.vertexBuffer(), meshData.indexBuffer()",
+    "use rendered layer key directly in mesh install",
+)
+dispatcher = dispatcher.replace("import java.util.Map.Entry;" + chr(10), "")
+
+dispatcher = replace_once(
+    dispatcher,
     "ChunkSectionLayer[] layers = ChunkSectionLayer.values();",
     "ChunkSectionLayer[] layers = CHUNK_SECTION_LAYERS;",
     "reuse cached section layer array in per-frame upload loop",
@@ -1171,6 +1187,12 @@ dispatcher, fair_turn_changes = re.subn(
 if fair_turn_changes != 1:
     raise SystemExit(f"expected one GPU_UPLOADS_PER_ARENA_TURN declaration, found {fair_turn_changes}")
 write(dispatcher_rel, dispatcher)
+
+# Verify keySet traversal preserves entrySet iteration order before using direct map lookups.
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_map_keyset_iteration.py")],
+    check=True,
+)
 
 # V38-B: bounded priority bursts for worker-result installation.
 # Urgent player edits still lead, but sustained edits cannot indefinitely defer
@@ -1949,6 +1971,10 @@ assert "private static final ChunkSectionLayer[] CHUNK_SECTION_LAYERS = ChunkSec
 assert dispatcher.count("ChunkSectionLayer.values()") == 1, "repeated enum values array allocation remains in dispatcher"
 assert "ChunkSectionLayer[] layers = CHUNK_SECTION_LAYERS;" in dispatcher, "per-frame upload loop must reuse the static section layer array"
 assert "for (ChunkSectionLayer layer : CHUNK_SECTION_LAYERS)" in dispatcher, "per-section upload completion must reuse the static section layer array"
+assert "for (ChunkSectionLayer layer : results.renderedLayers.keySet())" in dispatcher, "worker result installation must iterate layer keys directly"
+assert "results.renderedLayers.get(layer)" in dispatcher, "worker result mesh must be looked up by its iterated layer key"
+assert "entrySet()" not in dispatcher, "worker result install path must not allocate Map.Entry wrappers"
+assert "Map.Entry" not in dispatcher, "obsolete Map.Entry import remains"
 assert "Int2ObjectOpenHashMap<SectionRenderDispatcher.RenderSection.CompileTask> workerInFlight = new Int2ObjectOpenHashMap<>();" in dispatcher, "worker in-flight jobs must use primitive int keys"
 assert "Map<Integer, SectionRenderDispatcher.RenderSection.CompileTask>" not in dispatcher, "boxed worker in-flight key type remains"
 assert "import java.util.HashMap;" not in dispatcher, "obsolete boxed HashMap import remains"
@@ -2089,6 +2115,7 @@ print("V38-R MeshJobCodec serializes tint values by set-bit iteration instead of
 print("V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration and dense rows by a single pass.")
 print("V38-W MeshJobCodec validates tint mask counts during decode without a separate pre-count pass.")
 print("V38-X SectionRenderDispatcher reuses one static ChunkSectionLayer values array in per-frame and per-section loops.")
+print("V38-Y worker result installation iterates map keys and performs direct value lookup without Map.Entry wrappers.")
 print("V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map without boxed job IDs.")
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
 print("V38-Q tint mask uses unconditional idempotent byte OR without a per-cell branch.")
