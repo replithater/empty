@@ -1932,6 +1932,19 @@ with tempfile.TemporaryDirectory(prefix="sparse-tint-row-buffer-") as temp_dir:
     )
 print("V38-AQ sparse tint row reuse and active-prefix serialization regression passed.")
 
+# Compile/run exact palette-prefix encoding equivalence against reusable backing arrays.
+palette_prefix_test_rel = "tools/v37-gpu-upload-budget-tests/PalettePrefixTest.java"
+palette_prefix_test = (engine_source_dir / "PalettePrefixTest.java").read_text()
+write(palette_prefix_test_rel, palette_prefix_test)
+with tempfile.TemporaryDirectory(prefix="palette-prefix-") as temp_dir:
+    palette_prefix_test_path = ROOT / palette_prefix_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(palette_prefix_test_path)],
+        check=True,
+    )
+    subprocess.run(["java", "-cp", temp_dir, "PalettePrefixTest"], check=True)
+print("V38-AR reusable palette active-prefix encoding regression passed.")
+
 # Compile/run the exact tint-mask idempotence equivalence test.
 tint_mask_test_rel = "tools/v37-gpu-upload-budget-tests/TintMaskIdempotenceTest.java"
 tint_mask_test = (engine_source_dir / "TintMaskIdempotenceTest.java").read_text()
@@ -2517,6 +2530,7 @@ uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
+mesh_worker_runtime = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshWorkerRuntime.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
 tint_mask_reader = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueReader.java").read_text()
@@ -2668,8 +2682,16 @@ assert "int id = lastPaletteId;" in snapshot_builder, "snapshot cell must use ca
 assert "boolean lastPaletteStateIsAir = true;" in snapshot_builder, "snapshot builder must initialize cached air-state flag"
 assert "lastPaletteStateIsAir = state.isAir();" in snapshot_builder, "air state must refresh on palette identity changes"
 snapshot_scan_start = snapshot_builder.index("int cell = 0;")
-snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.toIntArray();", snapshot_scan_start)
+snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.elements();", snapshot_scan_start)
 snapshot_scan = snapshot_builder[snapshot_scan_start:snapshot_scan_end]
+assert "s.blockStatePaletteCount = paletteList.size();" in snapshot_builder, "snapshot must publish the active palette prefix"
+assert "paletteList.toIntArray()" not in snapshot_builder, "per-snapshot palette array copy remains"
+assert "s.blockStatePaletteCount = 0;" in snapshot_builder and "snapshot.blockStatePaletteCount = 0;" in snapshot_builder, "palette view must be cleared on prepare and release"
+assert "int p = s.blockStatePaletteCount;" in mesh_job_codec, "codec must use the active palette count"
+assert "s.blockStatePaletteCount = p;" in mesh_job_codec, "decoder must set the exact worker palette count"
+assert "ensureTableCoverage(final int[] paletteIds, final int paletteCount)" in mesh_worker_runtime, "model table coverage must accept active palette count"
+assert "for (int i = 0; i < paletteCount; ++i)" in mesh_worker_runtime, "table coverage must ignore unused palette capacity"
+assert "this.activePaletteLength = paletteCount;" in worker_region, "worker region must load only active palette IDs"
 block_pos = (root / "game/src/main/java/net/minecraft/core/BlockPos.java").read_text()
 assert "public static final int PACKED_HORIZONTAL_LENGTH = 1 + Mth.log2(Mth.smallestEncompassingPowerOfTwo(30000000));" in block_pos, "BlockPos horizontal packed width changed"
 assert "public static final int PACKED_Y_LENGTH = 64 - 2 * PACKED_HORIZONTAL_LENGTH;" in block_pos, "BlockPos Y packed width changed"
@@ -2916,4 +2938,5 @@ print("V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil ma
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
 print("V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes.")
 print("V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool.")
+print("V38-AR SectionSnapshotBuilder reuses its palette backing array and sends only the active ID prefix.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
