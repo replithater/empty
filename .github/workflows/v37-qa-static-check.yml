@@ -47,6 +47,12 @@ jobs:
           python3 -m py_compile ci/test_v38_worker_result_policy.py
           python3 ci/test_v38_worker_result_policy.py
 
+      - name: Compile and run V38 packed-light scratch regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_light_nibbles.py
+          python3 ci/test_v38_light_nibbles.py
+
       - name: Verify required gameplay and benchmark cases remain present
         run: |
           set -euo pipefail
@@ -65,6 +71,7 @@ jobs:
           grep -Fq "reportAutotestBlockBreak" ci/apply_v38_gameplay_probe.py
           grep -Fq "DEFAULT_MAX_PRIORITY_BURST" ci/apply_v38_progressive_uploads.py
           grep -Fq "MeshResultInstallPolicyTest PASS" ci/engine/WorkerResultInstallPolicyTest.java
+          grep -Fq "PackedLightNibblesTest PASS" ci/engine/PackedLightNibblesTest.java
           grep -Fq "meshworkers=1" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "meshworkers=2" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "'nomesh'" ci/v37-fps-eight-chunk-ab.mjs

@@ -10,6 +10,7 @@ on:
     branches:
       - "engine/chunk-result-install-fairness"
       - "engine/staged-upload-round-robin"
+      - "engine/constant-time-worker-result-queues"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -65,6 +66,8 @@ jobs:
           python3 -m py_compile ci/apply_v38_progressive_uploads.py
           python3 ci/apply_v38_progressive_uploads.py 2>&1 | tee engine-results/v38-overlay.log
           grep -Fq "per-arena upload round-robin applied" engine-results/v38-overlay.log
+          grep -Fq "PackedLightNibblesTest PASS cells=5832 reusedBufferOverwrite=true" engine-results/v38-overlay.log
+          grep -Fq "V38 packed-light nibble overwrite path applied" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
@@ -95,7 +98,8 @@ jobs:
             \( -name "StagingBuffer.java" -o -name "UberGpuBuffer.java" \
                -o -name "SectionRenderDispatcher.java" -o -name "ChunkRenderDispatcher.java" \
                -o -name "ByteBufferBuilder.java" -o -name "BufferBuilder.java" \
-               -o -name "MeshData.java" -o -name "MeshJobCodec.java" \
+               -o -name "MeshData.java" -o -name "SectionSnapshot.java" -o -name "PackedLightNibbles.java" \
+               -o -name "MeshJobCodec.java" \
                -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
                -o -name "MeshWorkerRuntime.java" -o -name "WorkerRenderSectionRegion.java" \
                -o -iname "*worker*result*.java" \) \
