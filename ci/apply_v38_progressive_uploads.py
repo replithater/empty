@@ -780,6 +780,7 @@ uber = replace_once(uber, old_record, new_record, "mutable progressive upload re
 write(uber_rel, uber)
 
 # V38-K: avoid one MutableLong + IntConsumer lambda per translucent quad-sort result.
+engine_source_dir = Path(__file__).resolve().parent / "engine"
 mesh_index_writer_rel = "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java"
 mesh_index_writer_source = (engine_source_dir / "MeshSortIndexWriter.java").read_text()
 write(mesh_index_writer_rel, mesh_index_writer_source)
