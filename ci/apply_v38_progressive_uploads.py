@@ -779,6 +779,60 @@ new_record = '''   private static final class StagedAllocationEntry<T> implement
 uber = replace_once(uber, old_record, new_record, "mutable progressive upload record")
 write(uber_rel, uber)
 
+# V38-K: avoid one MutableLong + IntConsumer lambda per translucent quad-sort result.
+mesh_index_writer_rel = "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java"
+mesh_index_writer_source = (engine_source_dir / "MeshSortIndexWriter.java").read_text()
+write(mesh_index_writer_rel, mesh_index_writer_source)
+
+mesh_data_rel = "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java"
+mesh_data = read(mesh_data_rel)
+mesh_data = replace_once(
+    mesh_data,
+    """         writeIndices(startIndices, this.indexWriter(pointer, this.indexType));
+         return target.build();""",
+    """         MeshSortIndexWriter.writeToNative(pointer, startIndices, this.indexType == IndexType.INT);
+         return target.build();""",
+    "write native quad indices with primitive cursor loops",
+)
+mesh_data = replace_once(
+    mesh_data,
+    """         IntConsumer output = switch (this.indexType) {
+            case SHORT -> value -> target.putShort((short)value);
+            case INT -> target::putInt;
+         };
+         writeIndices(sorting.sort(this.centroids), output);""",
+    """         MeshSortIndexWriter.writeToBuffer(target, sorting.sort(this.centroids),
+               this.indexType == IndexType.INT);""",
+    "write ByteBuffer quad indices with primitive loops",
+)
+mesh_data = replace_once(
+    mesh_data,
+    """      private static void writeIndices(final int[] startIndices, final IntConsumer output) {
+         for (int startIndex : startIndices) {
+            output.accept(startIndex * 4 + 0);
+            output.accept(startIndex * 4 + 1);
+            output.accept(startIndex * 4 + 2);
+            output.accept(startIndex * 4 + 2);
+            output.accept(startIndex * 4 + 3);
+            output.accept(startIndex * 4 + 0);
+         }
+      }
+
+      private IntConsumer indexWriter(final long pointer, final IndexType indexType) {
+         MutableLong nextIndex = new MutableLong(pointer);
+
+         return switch (indexType) {
+            case SHORT -> value -> MemoryUtil.memPutShort(nextIndex.getAndAdd(2L), (short)value);
+            case INT -> value -> MemoryUtil.memPutInt(nextIndex.getAndAdd(4L), value);
+         };
+      }""",
+    "",
+    "remove per-sort IntConsumer and MutableLong index writer",
+)
+mesh_data = mesh_data.replace("import it.unimi.dsi.fastutil.ints.IntConsumer;\\n", "")
+mesh_data = mesh_data.replace("import org.apache.commons.lang3.mutable.MutableLong;\\n", "")
+write(mesh_data_rel, mesh_data)
+
 # Bound each render-layer lane's turn so a solid-layer backlog cannot monopolize
 # the shared per-frame copy allowance before cutout/translucent lanes are visited.
 dispatcher_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java"
