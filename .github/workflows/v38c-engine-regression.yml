@@ -95,7 +95,10 @@ jobs:
             \( -name "StagingBuffer.java" -o -name "UberGpuBuffer.java" \
                -o -name "SectionRenderDispatcher.java" -o -name "ChunkRenderDispatcher.java" \
                -o -name "ByteBufferBuilder.java" -o -name "BufferBuilder.java" \
-               -o -name "MeshData.java" -o -iname "*worker*result*.java" \) \
+               -o -name "MeshData.java" -o -name "MeshJobCodec.java" \
+               -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
+               -o -name "MeshWorkerRuntime.java" -o -name "WorkerRenderSectionRegion.java" \
+               -o -iname "*worker*result*.java" \) \
             -print -exec cp --parents {} engine-results/source/ \;
 
       - name: Upload engine regression evidence
