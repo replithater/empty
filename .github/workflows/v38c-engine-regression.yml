@@ -17,6 +17,7 @@ on:
       - "engine/incremental-tint-cell-coordinates"
       - "engine/avoid-encoding-inline-fallback-jobs"
       - "engine/primitive-translucent-index-writes"
+      - "engine/trust-fluid-precheck-in-snapshot"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -84,6 +85,7 @@ jobs:
           grep -Fq "V38 model-table coverage gate moved ahead of job serialization" engine-results/v38-overlay.log
           grep -Fq "MeshSortIndexWriterTest PASS quadStarts=10 shortAndInt=true nativeAndByteBuffer=true" engine-results/v38-overlay.log
           grep -Fq "V38-K translucent quad indices now use allocation-free primitive writers" engine-results/v38-overlay.log
+          grep -Fq "V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
