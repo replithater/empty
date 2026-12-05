@@ -10,6 +10,7 @@ on:
       - "ci/apply_v38_gameplay_probe.py"
       - "ci/patches/**"
       - "ci/engine/**"
+      - "ci/gradle/**"
       - "ci/prepare_v37_audio.py"
       - "ci/v37-gameplay-inventory.mjs"
       - "ci/v37-fps-eight-chunk-ab.mjs"
@@ -31,6 +32,7 @@ on:
       - "ci/apply_v38_gameplay_probe.py"
       - "ci/patches/**"
       - "ci/engine/**"
+      - "ci/gradle/**"
       - "ci/prepare_v37_audio.py"
       - "ci/v37-gameplay-inventory.mjs"
       - "ci/v37-fps-eight-chunk-ab.mjs"
@@ -63,6 +65,14 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Install CI Gradle Maven Central mirror
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.gradle/init.d"
+          install -m 0644 ci/gradle/maven-central-mirror.init.gradle \
+            "$HOME/.gradle/init.d/00-ci-maven-central-mirror.init.gradle"
+          test -s "$HOME/.gradle/init.d/00-ci-maven-central-mirror.init.gradle"
 
       - name: Install JDK 25
         uses: actions/setup-java@v4
@@ -128,6 +138,34 @@ jobs:
           key: v37-gradle-${{ runner.os }}-jdk25-${{ hashFiles('handoff/V37-26.2-Handoff-20261202/SOURCE/project/**/*.gradle', 'handoff/V37-26.2-Handoff-20261202/SOURCE/project/**/*.gradle.kts', 'handoff/V37-26.2-Handoff-20261202/SOURCE/project/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             v37-gradle-${{ runner.os }}-jdk25-
+
+      - name: Smoke test CI Gradle Maven Central mirror
+        run: |
+          set -euo pipefail
+          SMOKE="$RUNNER_TEMP/gradle-mirror-smoke"
+          PROJECT="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202/SOURCE/project"
+          mkdir -p "$SMOKE"
+          cat > "$SMOKE/settings.gradle" <<'EOF'
+          rootProject.name = 'gradle-mirror-smoke'
+          EOF
+          cat > "$SMOKE/build.gradle" <<'EOF'
+          def capturedRepositories = repositories
+          tasks.register('verifyMirrorOrder') {
+              doLast {
+                  def names = capturedRepositories.collect { it.name }
+                  if (names.isEmpty() || names.first() != 'GoogleMavenCentralMirror') {
+                      throw new GradleException("Google Maven Central mirror is not first: " + names)
+                  }
+                  println("[ci-maven-mirror-smoke] firstProjectRepository=GoogleMavenCentralMirror")
+              }
+          }
+          EOF
+          (
+            cd "$PROJECT"
+            ./gradlew --no-daemon --project-dir "$SMOKE" verifyMirrorOrder
+          ) 2>&1 | tee qualification-logs/gradle-mirror-smoke.log
+          grep -Fq "[ci-maven-mirror] prioritized Google Maven Central mirror for pluginManagement" qualification-logs/gradle-mirror-smoke.log
+          grep -Fq "[ci-maven-mirror-smoke] firstProjectRepository=GoogleMavenCentralMirror" qualification-logs/gradle-mirror-smoke.log
 
       - name: Verify 54,123-entry project manifest
         run: |
