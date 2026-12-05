@@ -1,0 +1,37 @@
+name: Inspect V37 worker hot path source
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/inspect-worker-region-source.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Download and verify exact V37 handoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_SHA256: "73881a17354e4553e4f3f27600735b81ddc20cf597bb750b98e32edab9515be1"
+        run: |
+          set -euo pipefail
+          gh release download v37-handoff-intake --repo "$GITHUB_REPOSITORY" --pattern "V37-26.2-Handoff-20261202.zip" --dir "$RUNNER_TEMP"
+          echo "$ARCHIVE_SHA256  $RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" | sha256sum --check
+          mkdir -p handoff
+          unzip -q "$RUNNER_TEMP/V37-26.2-Handoff-20261202.zip" -d handoff
+      - name: Print worker region and adjacent lookup contracts
+        run: |
+          set -euo pipefail
+          PROJECT="handoff/V37-26.2-Handoff-20261202/SOURCE/project"
+          for FILE in \
+            "$PROJECT/game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java" \
+            "$PROJECT/game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java" \
+            "$PROJECT/game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java"; do
+            echo "===== $FILE ====="
+            sed -n '1,260p' "$FILE"
+          done
