@@ -134,9 +134,9 @@ jobs:
           grep -Fq "PackedBlockPosZCursorTest PASS comparisons=4251528 referencePacks=4251528 incrementalPacks=341172 rowBases=236196 wrapRebases=104976 exact26BitMask=true" engine-results/v38-overlay.log
           grep -Fq "PackedBlockPosXYRowBaseCursorTest PASS comparisons=7762392 referencePacks=7762392 incrementalPacks=198198 xRowBases=23958 yWrapRebases=17424 zWrapRebases=156816 exact26BitAnd12BitMasks=true" engine-results/v38-overlay.log
           grep -Fq "PackedBlockPosXYZCursorTest PASS comparisons=7762392 referencePacks=7762392 incrementalPacks=1331 xAdvances=22627 xWrapSteps=484 yAdvances=407286 yWrapSteps=17424 zAdvances=7331148 zWrapSteps=156816 exact26BitAnd12BitMasks=true" engine-results/v38-overlay.log
-          grep -Fq "V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact masked-wrap rebasing" engine-results/v38-overlay.log
+          grep -Fq "V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact carry-safe masked-wrap deltas" engine-results/v38-overlay.log
           grep -Fq "V38-AF SectionSnapshotBuilder reuses the current packed cell key for block-entity candidate positions" engine-results/v38-overlay.log
-          grep -Fq "V38-AG SectionSnapshotBuilder advances the packed Y field between Z rows and rebases at 12-bit wrap" engine-results/v38-overlay.log
+          grep -Fq "V38-AG SectionSnapshotBuilder advances the packed Y field between Z rows and cancels 12-bit wrap carry arithmetically" engine-results/v38-overlay.log
           grep -Fq "V38-AH SectionSnapshotBuilder advances X/Y/Z packed fields from one per-volume base with carry-safe wrap deltas" engine-results/v38-overlay.log
           grep -Fq "V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map" engine-results/v38-overlay.log
 
