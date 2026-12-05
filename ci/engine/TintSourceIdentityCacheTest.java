@@ -44,6 +44,6 @@ public final class TintSourceIdentityCacheTest {
       check(cache.lookup(equalLookingState) != cache.lookup(grass),
          "cache keys use object identity rather than semantic equality");
 
-      System.out.println("TintSourceIdentityCacheTest PASS calls=1014 lookups=5 identityRuns=true");
+      System.out.println("TintSourceIdentityCacheTest PASS calls=1015 lookups=5 identityRuns=true");
    }
 }
