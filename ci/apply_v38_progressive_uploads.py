@@ -1134,6 +1134,41 @@ write(section_snapshot_rel, section_snapshot)
 
 snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java"
 snapshot_builder = read(snapshot_builder_rel)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\t\t\t+ SectionSnapshot.TINT_MASK_BYTES * SectionSnapshot.TINT_RESOLVER_COUNT
+\t\t\t\t+ SectionSnapshot.BIOME_QUART_CELLS * Integer.BYTES""",
+    """\t\t\t\t+ SectionSnapshot.TINT_MASK_BYTES * SectionSnapshot.TINT_RESOLVER_COUNT
+\t\t\t\t+ SectionSnapshot.TINT_RESOLVER_COUNT * Integer.BYTES
+\t\t\t\t+ SectionSnapshot.BIOME_QUART_CELLS * Integer.BYTES""",
+    "account for fixed sparse tint active count storage",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\tScratch() {
+\t\t\tthis.paletteMap.defaultReturnValue(-1);
+\t\t}""",
+    """\t\tScratch() {
+\t\t\tthis.paletteMap.defaultReturnValue(-1);
+\t\t}
+
+\t\tlong retainedBytes() {
+\t\t\tlong bytes = FIXED_BYTES;
+\t\t\tfor (int[] row : this.sparseTints) {
+\t\t\t\tif (row != null) {
+\t\t\t\t\tbytes += (long)row.length * Integer.BYTES;
+\t\t\t\t}
+\t\t\t}
+\t\t\treturn bytes;
+\t\t}""",
+    "account dynamic sparse tint capacity in scratch telemetry",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "scratchReusedBytes += Scratch.FIXED_BYTES;",
+    "scratchReusedBytes += scratch.retainedBytes();",
+    "include retained sparse tint capacity in reused byte telemetry",
+)
 # V38-L: the only production caller runs sectionHasFluid() before build(); workerable
 # snapshots therefore contain no fluids, so do not re-query fluid state for every center cell.
 snapshot_builder, fluid_water_checks_removed = re.subn(
