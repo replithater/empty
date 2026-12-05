@@ -149,6 +149,7 @@ jobs:
           grep -Fq "PackedBlockPosZCursorTest PASS" ci/engine/PackedBlockPosZCursorTest.java
           grep -Fq "PACKED_HORIZONTAL_LENGTH = 26" ci/engine/PackedBlockPosZCursorTest.java
           grep -Fq "Z_STEP = 1L << PACKED_Y_LENGTH" ci/engine/PackedBlockPosZCursorTest.java
+          grep -Fq "scratch.blockEntityPositions.add(blockNode)" ci/apply_v38_progressive_uploads.py
           grep -Fq "lastCenterMetadataResolved" ci/apply_v38_progressive_uploads.py
           grep -Fq "lastCenterStateHasBlockEntity = state.hasBlockEntity()" ci/apply_v38_progressive_uploads.py
           grep -Fq "lastCenterTintSources = blockColors.getTintSources(state)" ci/apply_v38_progressive_uploads.py
