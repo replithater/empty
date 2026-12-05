@@ -12,6 +12,15 @@ public final class TintMaskValueWriter {
 
    public static void writePresentValues(final ByteBuffer out, final byte[] mask,
          final int[] row, final boolean sparse, final int tintCellCount) {
+      writePresentValues(out, mask, row, row.length, sparse, tintCellCount);
+   }
+
+   /** Writes only the active prefix when a sparse row retains spare capacity. */
+   public static void writePresentValues(final ByteBuffer out, final byte[] mask,
+         final int[] row, final int activeCount, final boolean sparse, final int tintCellCount) {
+      if (activeCount < 0 || activeCount > row.length) {
+         throw new IllegalArgumentException("active sparse tint count exceeds row capacity");
+      }
       if (tintCellCount < 0) {
          throw new IllegalArgumentException("tintCellCount must be non-negative");
       }
@@ -29,7 +38,7 @@ public final class TintMaskValueWriter {
             int bits = mask[byteIndex] & 0xFF;
             if (bits != 0) {
                int byteCount = Integer.bitCount(bits);
-               if (byteCount > row.length - next) {
+               if (byteCount > activeCount - next) {
                   throw new IllegalArgumentException("sparse tint row length does not match mask population");
                }
                while (bits != 0) {
@@ -42,7 +51,7 @@ public final class TintMaskValueWriter {
             int bits = (mask[fullBytes] & 0xFF) & ((1 << tailBits) - 1);
             if (bits != 0) {
                int byteCount = Integer.bitCount(bits);
-               if (byteCount > row.length - next) {
+               if (byteCount > activeCount - next) {
                   throw new IllegalArgumentException("sparse tint row length does not match mask population");
                }
                while (bits != 0) {
@@ -51,7 +60,7 @@ public final class TintMaskValueWriter {
                }
             }
          }
-         if (next != row.length) {
+         if (next != activeCount) {
             throw new IllegalArgumentException("sparse tint row length does not match mask population");
          }
       } else {
