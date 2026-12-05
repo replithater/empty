@@ -54,6 +54,17 @@ jobs:
           grep -Fq "dragAcrossSlots() requires integer menu-slot indices" ci/v37-gameplay-inventory.mjs
           grep -Fq "Dirt source disappeared before moving into the main inventory" ci/v37-gameplay-inventory.mjs
 
+      - name: Verify bounded Maven retry and diagnostic logging
+        run: |
+          set -euo pipefail
+          grep -Fq "MAX_MAVEN_RETRY_ATTEMPTS=6" .github/workflows/v37-qualification.yml
+          grep -Fq 'attempt_log="${aggregate_log%.log}-attempt-${attempt}.log"' .github/workflows/v37-qualification.yml
+          grep -Fq 'retry_delay=$((attempt * 30))' .github/workflows/v37-qualification.yml
+          grep -Fq "! grep -Fq 'status code 429' \"\$attempt_log\"" .github/workflows/v37-qualification.yml
+          grep -Fq 'build_standalone_with_maven_retry "V37 baseline" "$BUILD_LOG"' .github/workflows/v37-qualification.yml
+          grep -Fq 'build_standalone_with_maven_retry "V38 optimized" "$BUILD_LOG"' .github/workflows/v37-qualification.yml
+          if grep -Fq 'for attempt in 1 2 3' .github/workflows/v37-qualification.yml; then exit 1; fi
+
       - name: Check Python overlay syntax
         run: |
           set -euo pipefail
