@@ -29,6 +29,7 @@ on:
       - "engine/sparse-tint-decode-reader"
       - "engine/primitive-worker-inflight-map"
       - "engine/fuse-tint-mask-count-validation"
+      - "engine/cache-chunk-section-layer-values"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -111,6 +112,7 @@ jobs:
           grep -Fq "TintMaskValueReaderTest PASS productionCells=5832 patterns=7 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
           grep -Fq "V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration" engine-results/v38-overlay.log
           grep -Fq "V38-W MeshJobCodec validates tint mask counts during decode without a separate pre-count pass" engine-results/v38-overlay.log
+          grep -Fq "V38-X SectionRenderDispatcher reuses one static ChunkSectionLayer values array" engine-results/v38-overlay.log
           grep -Fq "V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites

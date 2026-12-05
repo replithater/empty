@@ -1127,6 +1127,30 @@ subprocess.run(
 # the shared per-frame copy allowance before cutout/translucent lanes are visited.
 dispatcher_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java"
 dispatcher = read(dispatcher_rel)
+
+# V38-X: Enum.values() returns a new array on each call. Both of these dispatcher
+# loops run repeatedly (per frame / per section upload callback), so share one
+# immutable-by-convention enum-order array for the lifetime of the dispatcher class.
+dispatcher = replace_once(
+    dispatcher,
+    "public class SectionRenderDispatcher {",
+    """public class SectionRenderDispatcher {
+   private static final ChunkSectionLayer[] CHUNK_SECTION_LAYERS = ChunkSectionLayer.values();""",
+    "cache chunk section layer enum values once",
+)
+dispatcher = replace_once(
+    dispatcher,
+    "ChunkSectionLayer[] layers = ChunkSectionLayer.values();",
+    "ChunkSectionLayer[] layers = CHUNK_SECTION_LAYERS;",
+    "reuse cached section layer array in per-frame upload loop",
+)
+dispatcher = replace_once(
+    dispatcher,
+    "for (ChunkSectionLayer layer : ChunkSectionLayer.values()) {",
+    "for (ChunkSectionLayer layer : CHUNK_SECTION_LAYERS) {",
+    "reuse cached section layer array in mesh completion check",
+)
+
 # Avoid allocating/serializing a full worker blob when model-table coverage is
 # unavailable and the exact same section will fall back to the inline compiler.
 dispatcher = replace_once(
@@ -1921,6 +1945,10 @@ assert "DEFAULT_MAX_PRIORITY_BURST" in dispatcher, "bounded urgent install burst
 assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset on dispose missing"
 assert "workerResultQueue" not in dispatcher, "legacy scanning result deque must be removed"
 assert "workerResultInstallPolicy.pollError()" in dispatcher, "over-budget error path must use O(1) error lane"
+assert "private static final ChunkSectionLayer[] CHUNK_SECTION_LAYERS = ChunkSectionLayer.values();" in dispatcher, "dispatcher must cache the section layer enum array once"
+assert dispatcher.count("ChunkSectionLayer.values()") == 1, "repeated enum values array allocation remains in dispatcher"
+assert "ChunkSectionLayer[] layers = CHUNK_SECTION_LAYERS;" in dispatcher, "per-frame upload loop must reuse the static section layer array"
+assert "for (ChunkSectionLayer layer : CHUNK_SECTION_LAYERS)" in dispatcher, "per-section upload completion must reuse the static section layer array"
 assert "Int2ObjectOpenHashMap<SectionRenderDispatcher.RenderSection.CompileTask> workerInFlight = new Int2ObjectOpenHashMap<>();" in dispatcher, "worker in-flight jobs must use primitive int keys"
 assert "Map<Integer, SectionRenderDispatcher.RenderSection.CompileTask>" not in dispatcher, "boxed worker in-flight key type remains"
 assert "import java.util.HashMap;" not in dispatcher, "obsolete boxed HashMap import remains"
@@ -2060,6 +2088,7 @@ print("V38-P worker volume and tint lookups combine the negative coordinate chec
 print("V38-R MeshJobCodec serializes tint values by set-bit iteration instead of a dense 5,832-cell scan.")
 print("V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration and dense rows by a single pass.")
 print("V38-W MeshJobCodec validates tint mask counts during decode without a separate pre-count pass.")
+print("V38-X SectionRenderDispatcher reuses one static ChunkSectionLayer values array in per-frame and per-section loops.")
 print("V38-V worker in-flight bookkeeping uses a primitive int-keyed fastutil map without boxed job IDs.")
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
 print("V38-Q tint mask uses unconditional idempotent byte OR without a per-cell branch.")
