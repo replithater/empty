@@ -834,6 +834,44 @@ mesh_data = mesh_data.replace("import it.unimi.dsi.fastutil.ints.IntConsumer;\n"
 mesh_data = mesh_data.replace("import org.apache.commons.lang3.mutable.MutableLong;\n", "")
 write(mesh_data_rel, mesh_data)
 
+# V38-P: fold three negative-coordinate comparisons into a single sign-bit check.
+# Any negative X/Y/Z makes the bitwise OR negative; upper bounds remain explicit.
+worker_region_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java"
+worker_region = read(worker_region_rel)
+worker_region = replace_once(
+    worker_region,
+    """if (x < 0 || y < 0 || z < 0 || x >= SectionSnapshot.VOLUME_DIM || y >= SectionSnapshot.VOLUME_DIM
+				|| z >= SectionSnapshot.VOLUME_DIM) {""",
+    """if ((x | y | z) < 0 || x >= SectionSnapshot.VOLUME_DIM || y >= SectionSnapshot.VOLUME_DIM
+				|| z >= SectionSnapshot.VOLUME_DIM) {""",
+    "combine worker volume coordinate negative checks",
+)
+worker_region = replace_once(
+    worker_region,
+    """if (rx < 0 || ry < 0 || rz < 0 || rx >= SectionSnapshot.TINT_DIM || ry >= SectionSnapshot.TINT_DIM
+				|| rz >= SectionSnapshot.TINT_DIM) {""",
+    """if ((rx | ry | rz) < 0 || rx >= SectionSnapshot.TINT_DIM || ry >= SectionSnapshot.TINT_DIM
+				|| rz >= SectionSnapshot.TINT_DIM) {""",
+    "combine worker tint coordinate negative checks",
+)
+write(worker_region_rel, worker_region)
+
+# Compile/run the exhaustive equivalence regression for the combined predicate.
+volume_bounds_test_rel = "tools/v37-gpu-upload-budget-tests/VolumeCellBoundsTest.java"
+volume_bounds_test = (engine_source_dir / "VolumeCellBoundsTest.java").read_text()
+write(volume_bounds_test_rel, volume_bounds_test)
+with tempfile.TemporaryDirectory(prefix="volume-cell-bounds-") as temp_dir:
+    volume_bounds_test_path = ROOT / volume_bounds_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(volume_bounds_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir,
+         "net.lax1dude.eaglercraft.v1_8.mesh.VolumeCellBoundsTest"],
+        check=True,
+    )
+
 # V38-M: size worker result payloads from Result metadata, then create each vertex
 # ByteBuffer view only once in the write pass. Avoid two tiny arrays per result.
 mesh_result_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java"
@@ -1679,6 +1717,7 @@ staging = (root / "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.ja
 uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java").read_text()
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
+worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
 section_snapshot = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text()
@@ -1709,6 +1748,10 @@ assert "MeshSortIndexWriter.writeToNative(pointer, startIndices, this.indexType 
 assert "MeshSortIndexWriter.writeToBuffer(target, sorting.sort(this.centroids)," in mesh_data, "ByteBuffer quad index output must use primitive writer"
 assert "MutableLong" not in mesh_data, "per-sort mutable-long allocation remains"
 assert "IntConsumer" not in mesh_data, "per-index consumer lambda remains"
+assert "if ((x | y | z) < 0 || x >= SectionSnapshot.VOLUME_DIM" in worker_region, "worker volume lookup must combine negative coordinate checks"
+assert "if ((rx | ry | rz) < 0 || rx >= SectionSnapshot.TINT_DIM" in worker_region, "worker tint lookup must combine negative coordinate checks"
+assert "if (x < 0 || y < 0 || z < 0" not in worker_region, "separate worker volume negative checks remain"
+assert "if (rx < 0 || ry < 0 || rz < 0" not in worker_region, "separate worker tint negative checks remain"
 assert "indexWriter(" not in mesh_data and "writeIndices(" not in mesh_data, "legacy callback-based index writer remains"
 assert "MeshData[] meshes = new MeshData[LAYERS.length]" not in mesh_result_codec, "temporary mesh array remains in result encoding"
 assert "ByteBuffer[] vertexBuffers = new ByteBuffer[LAYERS.length]" not in mesh_result_codec, "temporary vertex view array remains in result encoding"
@@ -1802,4 +1845,5 @@ print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and remo
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
 print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
+print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
