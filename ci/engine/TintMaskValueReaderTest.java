@@ -41,6 +41,26 @@ public final class TintMaskValueReaderTest {
       return row;
    }
 
+   private static void expectCountMismatch(byte[] mask, int cellCount, int headerCount,
+         int salt, String label) {
+      int actualCount = count(mask, cellCount);
+      ByteBuffer encoded = encodedValues(mask, cellCount, salt);
+      int[] row = new int[cellCount];
+      Arrays.fill(row, 0x5A5A5A5A);
+      boolean rejected = false;
+      try {
+         TintMaskValueReader.readPresentValues(encoded, mask, row, headerCount, cellCount);
+      } catch (IllegalStateException expected) {
+         rejected = true;
+         check(expected.getMessage().contains("bad tint value count"),
+            label + " should preserve the codec count-validation error");
+      }
+      check(rejected, label + " mismatched header count must be rejected");
+      int consumedValues = Math.min(actualCount, headerCount);
+      check(encoded.position() == consumedValues * 4,
+         label + " must not consume beyond the declared or available value count");
+   }
+
    private static void compare(byte[] mask, int cellCount, int salt, String label) {
       ByteBuffer encoded = encodedValues(mask, cellCount, salt);
       ByteBuffer reference = encoded.duplicate().order(ByteOrder.LITTLE_ENDIAN);
@@ -92,7 +112,13 @@ public final class TintMaskValueReaderTest {
       set(half, 79);
       compare(half, thresholdCells, 6, "above-half-density");
 
+      // The decoder itself now validates the header count without a separate mask pass.
+      byte[] mismatchMask = new byte[10];
+      for (int cell : new int[] {1, 7, 8, 23, 51, 79}) set(mismatchMask, cell);
+      expectCountMismatch(mismatchMask, 80, 3, 7, "header-count-too-small");
+      expectCountMismatch(mismatchMask, 80, 8, 8, "header-count-too-large");
+
       System.out.println("TintMaskValueReaderTest PASS productionCells=" + productionCells
-         + " patterns=7 sparseAndDense=true partialTail=true");
+         + " patterns=7 sparseAndDense=true partialTail=true fusedCountValidation=true");
    }
 }
