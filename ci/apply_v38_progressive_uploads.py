@@ -2848,6 +2848,9 @@ tint_resolver_cache = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/
 section_snapshot = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
 block_entity_pool = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/BlockEntityPositionBufferPool.java").read_text()
+decode_tints_start = mesh_job_codec.index("TintMaskValueRow[] tintValueRows = new TintMaskValueRow[SectionSnapshot.TINT_RESOLVER_COUNT];")
+decode_tints_end = mesh_job_codec.index("s.tintMask = tintMask;", decode_tints_start)
+decode_tints_section = mesh_job_codec[decode_tints_start:decode_tints_end]
 
 assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
 assert "remainingBytes()" in budget and "remainingAllocations()" in budget, "strict budget must expose remaining allowance"
@@ -2940,9 +2943,6 @@ assert "byteCount > activeCount - next" in tint_writer and "if (next != activeCo
 assert "int fullBytes = tintCellCount >>> 3;" in tint_writer and "int tailBits = tintCellCount & 7;" in tint_writer, "tint mask byte prefix and partial tail must be split before iteration"
 assert "if (cell < tintCellCount)" not in tint_writer, "per-set-bit tint cell bounds branch remains"
 assert "sparse ? row[next++] : row[cell]" not in tint_writer, "per-set-bit sparse/dense mode branch remains"
-decode_tints_start = mesh_job_codec.index("TintMaskValueRow[] tintValueRows = new TintMaskValueRow[SectionSnapshot.TINT_RESOLVER_COUNT];")
-decode_tints_end = mesh_job_codec.index("s.tintMask = tintMask;", decode_tints_start)
-decode_tints_section = mesh_job_codec[decode_tints_start:decode_tints_end]
 assert "TintMaskValueRow.readPresentValues(buf, mask, valueCount, SectionSnapshot.TINT_CELLS)" in decode_tints_section, "job decoder must construct the compact/dense tint row view"
 assert "for (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i)" not in decode_tints_section, "legacy dense per-cell tint decode remains"
 assert "actualCount" not in decode_tints_section, "separate tint mask bit-count pass remains"
