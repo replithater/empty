@@ -33,6 +33,7 @@ on:
       - "engine/keyset-worker-rendered-layers"
       - "engine/cache-snapshot-block-state-ids"
       - "engine/cache-snapshot-air-state"
+      - "engine/cache-snapshot-palette-index"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
