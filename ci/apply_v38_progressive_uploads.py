@@ -479,6 +479,11 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
          while (!this.stagedAllocationOrder.isEmpty()
                && entriesVisitedThisTurn < maxEntriesToVisitThisTurn
                && uploadsThisTurn < maxUploadsThisTurn) {
+            // Once the shared budget is spent, leave unvisited keys in queue order.
+            // Rotating no-copy entries would undo the round-robin progress made above.
+            if (budget.remainingBytes() < copyAlignment || budget.remainingAllocations() <= 0) {
+               break;
+            }
             T key = this.stagedAllocationOrder.removeFirst();
             this.stagedAllocationOrderSet.remove(key);
             ++entriesVisitedThisTurn;
@@ -1112,7 +1117,7 @@ public final class ProgressiveUploadTest {
       for (int turn = 1; turn <= 2; ++turn) {
          GpuUploadBudget turnBudget = new GpuUploadBudget(1024 * 1024, 1);
          try (StagingBuffer.Uploader uploader = roundRobinStaging.startUploading()) {
-            roundRobinArena.uploadStagedAllocations(device, uploader, turnBudget, 1);
+            roundRobinArena.uploadStagedAllocations(device, uploader, turnBudget, 4);
          }
          check(turnBudget.uploadedAllocations() == 1, "one mesh slice is copied per round-robin turn");
          check(roundRobinArena.eaglerPartialUploadCount() == turn,
@@ -1123,7 +1128,7 @@ public final class ProgressiveUploadTest {
       for (int turn = 0; turn < 2; ++turn) {
          GpuUploadBudget turnBudget = new GpuUploadBudget(1024 * 1024, 1);
          try (StagingBuffer.Uploader uploader = roundRobinStaging.startUploading()) {
-            roundRobinArena.uploadStagedAllocations(device, uploader, turnBudget, 1);
+            roundRobinArena.uploadStagedAllocations(device, uploader, turnBudget, 4);
          }
       }
       check(roundRobinArena.eaglerStagedAllocationCount() == 0,
@@ -1192,6 +1197,8 @@ assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset 
 assert "stagedAllocationOrder" in uber, "per-arena staged-upload round-robin queue missing"
 assert "enqueueStagedAllocation(key)" in uber, "deferred staged meshes must rotate to the queue tail"
 assert "entriesVisitedThisTurn" in uber, "staged-upload work must be bounded per turn"
+assert "budget.remainingBytes() < copyAlignment" in uber, "exhausted upload budget must stop scanning without rotating unserved keys"
+assert "budget.remainingAllocations() <= 0" in uber, "copy-count exhaustion must stop queue churn"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
