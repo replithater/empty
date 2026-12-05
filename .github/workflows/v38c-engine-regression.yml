@@ -119,7 +119,7 @@ jobs:
           grep -Fq "V38-AV WorkerRenderSectionRegion bypasses palette fluid lookups for the prechecked center section and preserves neighbor fallback" engine-results/v38-overlay.log
           grep -Fq "V38-AW WorkerRenderSectionRegion checks cached world-coordinate center bounds before neighbor-cell indexing" engine-results/v38-overlay.log
           grep -Fq "CenterPaletteCellCursorTest PASS cells=4096" engine-results/v38-overlay.log
-          grep -Fq "V38-AX SectionCompiler advances center-palette volume-cell offsets by precomputed X/Y/Z strides" engine-results/v38-overlay.log
+          grep -Fq "V38-AY SectionCompiler advances center-palette volume-cell offsets by precomputed X/Y/Z strides" engine-results/v38-overlay.log
           grep -Fq "V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays" engine-results/v38-overlay.log
           grep -Fq "ExternalMeshByteViewTest PASS rangeSemantics=true sharedBacking=true singleSliceHandoff=true" engine-results/v38-overlay.log
           grep -Fq "V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs" engine-results/v38-overlay.log
