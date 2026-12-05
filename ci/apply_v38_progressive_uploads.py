@@ -1799,7 +1799,7 @@ snapshot_builder = replace_once(
 )
 snapshot_builder = replace_once(
     snapshot_builder,
-    "return EMPTY_TINTS;\\n\\t\\t}\\n\\t\\tint[] row = new int[count];",
+    "return reusableRow == null ? EMPTY_TINTS : reusableRow;\n\t\t}\n\t\tint[] row = SparseTintRowBuffer.ensureCapacity(reusableRow, count);",
     "return reusableRow == null ? EMPTY_TINTS : reusableRow;\\n\\t\\t}\\n\\t\\tint[] row = SparseTintRowBuffer.ensureCapacity(reusableRow, count);",
     "reuse retained tint buffers and keep them for empty rows",
 )
