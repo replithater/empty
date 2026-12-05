@@ -1568,7 +1568,7 @@ assert "MeshSortIndexWriter.writeToBuffer(target, sorting.sort(this.centroids),"
 assert "MutableLong" not in mesh_data, "per-sort mutable-long allocation remains"
 assert "IntConsumer" not in mesh_data, "per-index consumer lambda remains"
 assert "indexWriter(" not in mesh_data and "writeIndices(" not in mesh_data, "legacy callback-based index writer remains"
-assert "MeshSortIndexWriter.java" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
+assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
 coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
 job_encode = dispatcher.index("jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;")
 assert coverage_check < job_encode, "table coverage must be established before allocating the encoded job blob"
