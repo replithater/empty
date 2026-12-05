@@ -46,6 +46,7 @@ checks = {
     "cache save does not overwrite a previously restored cache": (
         "steps.restore-v37-baseline.outputs.cache-hit != 'true'" in WORKFLOW
         and "uses: actions/cache/save@v4" in WORKFLOW
+        and "continue-on-error: true" in WORKFLOW
     ),
 }
 
