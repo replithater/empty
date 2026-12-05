@@ -37,6 +37,7 @@ public final class BlockStateIdRunCacheTest {
       final int[] paletteIds;
       final boolean[] blockEntityCandidates;
       int paletteSize;
+      int tintSourceLookups;
 
       Results(int size) {
          this.ids = new int[size];
@@ -76,8 +77,11 @@ public final class BlockStateIdRunCacheTest {
             paletteMap.put(id, paletteIndex);
          }
          result.paletteIndices[i] = paletteIndex;
-         if (isCenterCell(i) && !result.air[i] && state.hasBlockEntity()) {
-            result.blockEntityCandidates[i] = true;
+         if (isCenterCell(i) && !result.air[i]) {
+            ++result.tintSourceLookups;
+            if (state.hasBlockEntity()) {
+               result.blockEntityCandidates[i] = true;
+            }
          }
       }
       result.capturePalette(paletteMap);
@@ -90,8 +94,8 @@ public final class BlockStateIdRunCacheTest {
       int lastId = 0;
       int lastPaletteIndex = -1;
       boolean lastStateIsAir = true;
-      BlockState lastBlockEntityState = null;
-      boolean lastBlockEntityStateHasBlockEntity = false;
+      boolean lastCenterMetadataResolved = false;
+      boolean lastCenterStateHasBlockEntity = false;
       for (int i = 0; i < states.length; ++i) {
          BlockState state = states[i];
          if (state != lastState) {
@@ -103,23 +107,44 @@ public final class BlockStateIdRunCacheTest {
                lastPaletteIndex = paletteMap.size;
                paletteMap.put(lastId, lastPaletteIndex);
             }
+            // One transition resets every lazily-populated center-state metadata field.
+            lastCenterMetadataResolved = false;
          }
          result.ids[i] = lastId;
          result.air[i] = lastStateIsAir;
          result.paletteIndices[i] = lastPaletteIndex;
 
          if (isCenterCell(i) && !lastStateIsAir) {
-            if (state != lastBlockEntityState) {
-               lastBlockEntityState = state;
-               lastBlockEntityStateHasBlockEntity = state.hasBlockEntity();
+            if (!lastCenterMetadataResolved) {
+               lastCenterMetadataResolved = true;
+               lastCenterStateHasBlockEntity = state.hasBlockEntity();
+               ++result.tintSourceLookups;
             }
-            if (lastBlockEntityStateHasBlockEntity) {
+            if (lastCenterStateHasBlockEntity) {
                result.blockEntityCandidates[i] = true;
             }
          }
       }
       result.capturePalette(paletteMap);
       return result;
+   }
+
+   private static int countCenterMetadataRuns(BlockState[] states, boolean[] air) {
+      BlockState lastState = null;
+      boolean metadataResolved = false;
+      int runs = 0;
+      for (int i = 0; i < states.length; ++i) {
+         BlockState state = states[i];
+         if (state != lastState) {
+            lastState = state;
+            metadataResolved = false;
+         }
+         if (isCenterCell(i) && !air[i] && !metadataResolved) {
+            metadataResolved = true;
+            ++runs;
+         }
+      }
+      return runs;
    }
 
    public static void main(String[] args) {
@@ -130,8 +155,8 @@ public final class BlockStateIdRunCacheTest {
       BlockState distinctStoneObject = new BlockState(1, false);
 
       // Long contiguous runs dominate typical same-material terrain scan rows.
-      // The final state is a distinct object with the same global ID as stone;
-      // it must reuse the existing palette slot without aliasing its identity run.
+      // A distinct object with the same global ID must reuse the palette slot
+      // without being conflated with the preceding identity run.
       BlockState[] states = new BlockState[18 * 18 * 18];
       int cursor = 0;
       BlockState[] pattern = {stone, dirt, dirt, dirt, grass, grass, air, stone, distinctStoneObject};
@@ -181,8 +206,6 @@ public final class BlockStateIdRunCacheTest {
 
       int identityRuns = 0;
       BlockState previous = null;
-      int centerIdentityRuns = 0;
-      BlockState previousCenterState = null;
       int stonePaletteIndex = -1;
       int distinctStonePaletteIndex = -1;
       for (int i = 0; i < states.length; ++i) {
@@ -191,36 +214,36 @@ public final class BlockStateIdRunCacheTest {
             ++identityRuns;
             previous = state;
          }
-         if (isCenterCell(i) && !actual.air[i]) {
-            if (state != previousCenterState) {
-               ++centerIdentityRuns;
-               previousCenterState = state;
-            }
-         }
          if (state == stone) stonePaletteIndex = actual.paletteIndices[i];
          if (state == distinctStoneObject) distinctStonePaletteIndex = actual.paletteIndices[i];
       }
 
+      int centerMetadataRuns = countCenterMetadataRuns(states, actual.air);
       check(referenceLookups == states.length,
          "reference performs one Block.getId lookup per volume cell");
       check(referenceAirChecks == states.length,
          "reference performs one isAir lookup per volume cell");
       check(referencePaletteLookups == states.length,
          "reference performs one palette map lookup per volume cell");
-      check(referenceBlockEntityChecks > centerIdentityRuns,
-         "reference block-entity checks must run for each eligible interior cell");
+      check(referenceBlockEntityChecks > centerMetadataRuns,
+         "reference performs one block-entity capability check per eligible interior cell");
+      check(expected.tintSourceLookups > centerMetadataRuns,
+         "reference performs one tint-source lookup per eligible interior cell");
       check(cachedLookups == identityRuns,
          "cached Block.getId lookup count follows contiguous identity runs");
       check(cachedAirChecks == identityRuns,
          "cached isAir lookup count follows contiguous identity runs");
       check(cachedPaletteLookups == identityRuns,
          "cached palette map lookup count follows contiguous identity runs");
-      check(cachedBlockEntityChecks == centerIdentityRuns,
-         "cached block-entity capability lookup count follows interior identity runs");
+      check(cachedBlockEntityChecks == centerMetadataRuns,
+         "cached block-entity capability lookup count follows shared center metadata runs");
+      check(actual.tintSourceLookups == centerMetadataRuns,
+         "cached tint-source lookup count follows the same shared center metadata runs");
       check(cachedLookups < referenceLookups && cachedAirChecks < referenceAirChecks
          && cachedPaletteLookups < referencePaletteLookups
-         && cachedBlockEntityChecks < referenceBlockEntityChecks,
-         "repeated-state input must reduce all four lookup counts");
+         && cachedBlockEntityChecks < referenceBlockEntityChecks
+         && actual.tintSourceLookups < expected.tintSourceLookups,
+         "repeated-state input must reduce all palette and center metadata lookups");
       check(stone != distinctStoneObject && Block.getId(stone) == Block.getId(distinctStoneObject),
          "equal-ID state instances remain distinct identities");
       check(stonePaletteIndex >= 0 && stonePaletteIndex == distinctStonePaletteIndex,
@@ -233,6 +256,8 @@ public final class BlockStateIdRunCacheTest {
          + cachedPaletteLookups + " referencePaletteLookups=" + referencePaletteLookups
          + " cachedBlockEntityChecks=" + cachedBlockEntityChecks
          + " referenceBlockEntityChecks=" + referenceBlockEntityChecks
-         + " centerIdentityRuns=" + centerIdentityRuns);
+         + " cachedTintSourceLookups=" + actual.tintSourceLookups
+         + " referenceTintSourceLookups=" + expected.tintSourceLookups
+         + " centerMetadataRuns=" + centerMetadataRuns);
    }
 }
