@@ -12,6 +12,7 @@ on:
       - "engine/staged-upload-round-robin"
       - "engine/constant-time-worker-result-queues"
       - "engine/skip-redundant-light-buffer-clears"
+      - "engine/reuse-snapshot-zero-scratch"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -70,6 +71,8 @@ jobs:
           grep -Fq "PackedLightNibblesTest PASS cells=5832 reusedBufferOverwrite=true" engine-results/v38-overlay.log
           grep -Fq "V38 packed-light nibble overwrite path applied" engine-results/v38-overlay.log
           grep -Fq "V38 snapshot scratch reset elimination applied" engine-results/v38-overlay.log
+          grep -Fq "TintSourceIdentityCacheTest PASS calls=1015 lookups=5 identityRuns=true" engine-results/v38-overlay.log
+          grep -Fq "V38-H consecutive block-state tint-source cache applied" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
