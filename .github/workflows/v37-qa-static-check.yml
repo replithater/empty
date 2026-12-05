@@ -40,6 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
+          python3 -m py_compile ci/apply_v38_progressive_uploads.py
 
       - name: Compile and run V38 worker-result fairness regression
         run: |
@@ -201,6 +202,8 @@ jobs:
           grep -Fq "VertexScatterUploadPolicy.useSingleSliceScatter(vertexSliceCount)" ci/apply_v38_progressive_uploads.py
           grep -Fq "TintMaskIdempotenceTest PASS" ci/engine/TintMaskIdempotenceTest.java
           grep -Fq "TintMaskValueWriterTest PASS" ci/engine/TintMaskValueWriterTest.java
+          grep -Fq "SparseTintRowBufferTest PASS" ci/engine/SparseTintRowBufferTest.java
+          grep -Fq "sparseTintValueCounts = this.tintCounts" ci/apply_v38_progressive_uploads.py
           grep -Fq "SparseTintRowBufferTest PASS" ci/engine/SparseTintRowBufferTest.java
           grep -Fq "activeCount - next" ci/engine/TintMaskValueWriter.java
           grep -Fq "SparseTintRowBuffer.ensureCapacity" ci/apply_v38_progressive_uploads.py
