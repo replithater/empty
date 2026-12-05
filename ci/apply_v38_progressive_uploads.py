@@ -928,6 +928,24 @@ snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/Se
 snapshot_builder = read(snapshot_builder_rel)
 snapshot_builder = replace_once(
     snapshot_builder,
+    "int cell = 0;",
+    """BlockState lastTintState = null;
+		List<BlockTintSource> lastTintSources = java.util.Collections.emptyList();
+		int cell = 0;""",
+    "create one-entry tint-source identity cache",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "List<BlockTintSource> sources = blockColors.getTintSources(state);",
+    """if (state != lastTintState) {
+							lastTintState = state;
+								lastTintSources = blockColors.getTintSources(state);
+							}
+							List<BlockTintSource> sources = lastTintSources;""",
+    "reuse tint-source list for consecutive identical block states",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
     """\t\t\tArrays.fill(this.blockLight, (byte) 0);
 \t\t\tArrays.fill(this.skyLight, (byte) 0);
 """,
@@ -951,6 +969,18 @@ snapshot_builder, light_writer_changes = re.subn(
 if light_writer_changes != 1:
     raise SystemExit(f"expected one packed-light writer to replace, found {light_writer_changes}")
 write(snapshot_builder_rel, snapshot_builder)
+
+# Compile/run the tint-source identity-cache regression.
+tint_cache_test_rel = "tools/v37-gpu-upload-budget-tests/TintSourceIdentityCacheTest.java"
+tint_cache_test = (engine_source_dir / "TintSourceIdentityCacheTest.java").read_text()
+write(tint_cache_test_rel, tint_cache_test)
+with tempfile.TemporaryDirectory(prefix="tint-source-cache-") as temp_dir:
+    tint_cache_test_path = ROOT / tint_cache_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(tint_cache_test_path)],
+        check=True,
+    )
+    subprocess.run(["java", "-cp", temp_dir, "TintSourceIdentityCacheTest"], check=True)
 
 # Compile/run the exact packer deployed into the source handoff.
 packed_light_test_rel = "tools/v37-gpu-upload-budget-tests/PackedLightNibblesTest.java"
@@ -1382,6 +1412,11 @@ assert not re.search(r"\b(?:this\.)?biomeQuartIds\s*\[[^\]]+\]\s*(?:=|\+=|\|=|&=
 assert "Arrays.fill(this.sparseTints" not in snapshot_builder, "sparse tint references should not be cleared twice"
 assert "Arrays.fill(scratch.sparseTints, null)" in snapshot_builder, "release must clear sparse tint references before pooling scratch"
 assert "sparseTints[r] = captureTintValues" in snapshot_builder, "every sparse tint row must be overwritten during build"
+assert "BlockState lastTintState = null;" in snapshot_builder, "snapshot builder must initialize its tint-state identity cache"
+assert "if (state != lastTintState)" in snapshot_builder, "tint source cache must key by block-state identity"
+assert "lastTintSources = blockColors.getTintSources(state);" in snapshot_builder, "tint source lookup must happen only on identity cache misses"
+assert "List<BlockTintSource> sources = lastTintSources;" in snapshot_builder, "snapshot scan must use cached tint-source list"
+assert "List<BlockTintSource> sources = blockColors.getTintSources(state);" not in snapshot_builder, "per-cell tint-source map lookup remains in the scan"
 assert "public final class PackedLightNibbles" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/PackedLightNibbles.java").read_text(), "packed-light helper was not overlaid"
 assert "stagedAllocationOrder" in uber, "per-arena staged-upload round-robin queue missing"
 assert "enqueueStagedAllocation(key)" in uber, "deferred staged meshes must rotate to the queue tail"
@@ -1400,3 +1435,4 @@ write(guards_rel, guards)
 print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
 print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")
+print("V38-H consecutive block-state tint-source cache applied.")
