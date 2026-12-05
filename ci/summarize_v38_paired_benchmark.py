@@ -55,10 +55,29 @@ def format_pct(values: list[Any]) -> str:
     return f"{median:+.2f}% ({low:+.2f}% to {high:+.2f}%; {wins}/{len(numbers)} positive)"
 
 
+def is_complete_pair(pair: dict[str, Any], minimum_samples: int) -> bool:
+    if pair.get("complete") is not True:
+        return False
+    frame_samples = pair.get("frameSamples")
+    if not isinstance(frame_samples, dict):
+        return False
+    for variant in ("baseline", "optimized"):
+        variant_samples = frame_samples.get(variant)
+        if not isinstance(variant_samples, dict):
+            return False
+        for phase in ("stationary", "movement"):
+            count = variant_samples.get(phase)
+            if not isinstance(count, (int, float)) or isinstance(count, bool) or count < minimum_samples:
+                return False
+    return True
+
+
 def render_summary(data: dict[str, Any], input_note: str | None = None) -> str:
     config = data.get("configuration") if isinstance(data.get("configuration"), dict) else {}
     repeats_raw = config.get("repeats", 3)
     expected_repeats = repeats_raw if isinstance(repeats_raw, int) and repeats_raw > 0 else 3
+    min_samples_raw = config.get("minFrameSamples", 8)
+    minimum_samples = min_samples_raw if isinstance(min_samples_raw, int) and min_samples_raw > 0 else 8
     pairs_raw = data.get("pairedComparisons")
     pairs = pairs_raw if isinstance(pairs_raw, list) else []
     runs_raw = data.get("runs")
@@ -76,11 +95,11 @@ def render_summary(data: dict[str, Any], input_note: str | None = None) -> str:
     expected_total = expected_repeats * len(EXPECTED_MODES)
     complete_total = sum(
         1 for mode in EXPECTED_MODES for pair in by_mode[mode]
-        if pair.get("complete") is True
+        if is_complete_pair(pair, minimum_samples)
     )
     all_complete = complete_total == expected_total and all(
         len(by_mode[mode]) == expected_repeats
-        and all(pair.get("complete") is True for pair in by_mode[mode])
+        and all(is_complete_pair(pair, minimum_samples) for pair in by_mode[mode])
         for mode in EXPECTED_MODES
     )
     status = "COMPLETE" if all_complete else ("PARTIAL" if complete_total else "INCOMPLETE")
@@ -97,6 +116,7 @@ def render_summary(data: dict[str, Any], input_note: str | None = None) -> str:
         f"- Renderer: '{renderer_mode}'",
         f"- Completed benchmark runs recorded: {len(runs)}",
         f"- Configured repeats per mode: {expected_repeats}",
+        f"- Minimum stationary and movement samples per build: {minimum_samples}",
         f"- Comparison: '{data.get('comparisonMethod', 'not recorded')}'",
         "",
         "Positive percentages mean improvement in V38: higher FPS / 1% lows, or lower frame times / resource values.",
@@ -110,7 +130,7 @@ def render_summary(data: dict[str, Any], input_note: str | None = None) -> str:
 
     for mode in EXPECTED_MODES:
         mode_pairs = by_mode[mode]
-        complete = [pair for pair in mode_pairs if pair.get("complete") is True]
+        complete = [pair for pair in mode_pairs if is_complete_pair(pair, minimum_samples)]
         lines.append(
             "| " + " | ".join([
                 MODE_LABELS[mode],
@@ -132,7 +152,7 @@ def render_summary(data: dict[str, Any], input_note: str | None = None) -> str:
         "|---|" + "|".join(["---:"] * len(RESOURCE_METRICS)) + "|",
     ])
     for mode in EXPECTED_MODES:
-        complete = [pair for pair in by_mode[mode] if pair.get("complete") is True]
+        complete = [pair for pair in by_mode[mode] if is_complete_pair(pair, minimum_samples)]
         lines.append(
             "| " + " | ".join([
                 MODE_LABELS[mode],
