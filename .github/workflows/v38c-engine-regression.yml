@@ -17,6 +17,7 @@ on:
       - "engine/reuse-sparse-tint-value-counts"
       - "engine/zero-copy-single-slice-webgl-upload"
       - "engine/paired-benchmark-summary-pr43"
+      - "engine/incremental-tint-mask-counts"
       - "engine/cache-repeated-tint-state"
       - "engine/incremental-tint-cell-coordinates"
       - "engine/avoid-encoding-inline-fallback-jobs"
@@ -120,6 +121,8 @@ jobs:
           grep -Fq "TintMaskIdempotenceTest PASS cells=5832 writes=71328 comparisons=192" engine-results/v38-overlay.log
           grep -Fq "TintMaskCounterTest PASS rows=4 cells=5832 repeatedAndRandomWrites=true exactCounts=true" engine-results/v38-overlay.log
           grep -Fq "V38-AP SectionSnapshotBuilder maintains tint-mask populations during marking and removes the four post-scan popcount passes" engine-results/v38-overlay.log
+          grep -Fq "SparseTintRowBufferTest PASS reuse=true growth=true activePrefix=true maxCells=5832" engine-results/v38-overlay.log
+          grep -Fq "V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool" engine-results/v38-overlay.log
           grep -Fq "TintMaskValueWriterTest PASS cells=5832 patterns=6 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
           grep -Fq "BufferBuilderVertexBoundaryTest PASS cases=24" engine-results/v38-overlay.log
           grep -Fq "V38-AJ BufferBuilder skips completed non-line endLastVertex no-ops while preserving incomplete validation and line duplication" engine-results/v38-overlay.log
@@ -184,6 +187,7 @@ jobs:
                -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
                -o -name "TintMaskCounter.java" \
+               -o -name "SparseTintRowBuffer.java" \
                -o -name "TintMaskValueWriter.java" \
                -o -name "TintResolverRowCache.java" \
                -o -name "TintMaskValueReader.java" \
