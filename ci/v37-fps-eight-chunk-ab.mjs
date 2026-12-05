@@ -2,8 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
-const html = process.env.V37_HTML;
-if (!html || !fs.existsSync(html)) throw new Error('V37_HTML must identify the built standalone HTML');
+const baselineHtml = process.env.V37_BENCH_BASELINE_HTML || null;
+const optimizedHtml = process.env.V38_BENCH_OPTIMIZED_HTML || null;
+const pairedVariants = Boolean(baselineHtml && optimizedHtml);
+const singleHtml = process.env.V37_HTML || baselineHtml || optimizedHtml;
+if (pairedVariants) {
+  for (const [label, file] of [['V37 baseline', baselineHtml], ['V38 optimized', optimizedHtml]]) {
+    if (!fs.existsSync(file)) throw new Error(label + ' HTML does not exist: ' + file);
+  }
+} else if (!singleHtml || !fs.existsSync(singleHtml)) {
+  throw new Error('V37_HTML must identify a built standalone HTML, or both paired variant paths must be supplied');
+}
 
 const WARMUP_MS = Number(process.env.V37_BENCH_WARMUP_MS || 60000);
 const STATIONARY_MS = Number(process.env.V37_BENCH_STATIONARY_MS || 45000);
@@ -15,7 +24,9 @@ const VIEWPORT_HEIGHT = Number(process.env.V37_BENCH_VIEWPORT_HEIGHT || 900);
 const DEVICE_SCALE_FACTOR = Number(process.env.V37_BENCH_DPR || 1);
 const OUT = process.env.V37_BENCH_OUT || 'gameplay-results/fps-eight-chunk-ab.json';
 const CSV_OUT = process.env.V37_BENCH_CSV_OUT || OUT.replace(/\.json$/i, '.csv');
-const BASE_URL = process.env.V37_URL || ('http://127.0.0.1:4173/' + path.basename(html));
+function baseUrlForHtml(htmlPath) {
+  return process.env.V37_URL || ('http://127.0.0.1:4173/' + path.basename(htmlPath));
+}
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function percentile(sorted, q) {
@@ -61,8 +72,8 @@ async function command(page, value) {
   await wait(1000);
 }
 
-function modeUrl(mode) {
-  const u = new URL(BASE_URL);
+function modeUrl(mode, baseUrl) {
+  const u = new URL(baseUrl);
   if (mode === 'nomesh') u.searchParams.set('nomesh', '');
   else if (mode === 'meshworkers=1') u.searchParams.set('meshworkers', '1');
   else if (mode === 'meshworkers=2') u.searchParams.set('meshworkers', '2');
@@ -155,7 +166,7 @@ function summarizeWorkerTelemetry(samples) {
 
 function toCsv(rows) {
   const columns = [
-    ['mode', 'mode'], ['repeat', 'repeat'], ['seed', 'settings.seed'],
+    ['variant', 'variant'], ['mode', 'mode'], ['repeat', 'repeat'], ['seed', 'settings.seed'],
     ['renderDistance', 'settings.renderDistance'], ['simulationDistance', 'settings.simulationDistance'],
     ['userAgent', 'environment.userAgent'], ['hardwareConcurrency', 'environment.hardwareConcurrency'],
     ['deviceMemoryGb', 'environment.deviceMemoryGb'], ['webglRenderer', 'environment.renderer'],
@@ -226,7 +237,7 @@ async function getEnvironment(page) {
   });
 }
 
-async function runOneInContext(context, mode, repeat) {
+async function runOneInContext(context, mode, repeat, variant, htmlPath) {
   const page = await context.newPage();
   const pageErrors = [];
   const gameLogs = [];
@@ -235,7 +246,7 @@ async function runOneInContext(context, mode, repeat) {
     const value = message.text();
     if (value.includes('[MeshWorkerPool]')) gameLogs.push(value);
   });
-  const url = modeUrl(mode);
+  const url = modeUrl(mode, baseUrlForHtml(htmlPath));
   await page.addInitScript(() => {
     window.__eaglerAutoTest = 'sp-inventory';
     window.__eaglerInventoryProbe = true;
@@ -319,6 +330,7 @@ async function runOneInContext(context, mode, repeat) {
       disabled: pool.disabled, workers: pool.workers, ready: pool.ready };
   }
   const report = {
+    variant,
     mode,
     modeCheck,
     repeat,
@@ -350,19 +362,19 @@ async function runOneInContext(context, mode, repeat) {
     workerLogs: gameLogs
   };
   console.log('[fps] RESULT', JSON.stringify({
-    mode, repeat, modeCheck, stationary: report.stationary, movement: report.movement,
+    variant, mode, repeat, modeCheck, stationary: report.stationary, movement: report.movement,
     workers: final.workerPool, errors: pageErrors.length
   }));
   return report;
 }
 
-async function runOne(browser, mode, repeat) {
+async function runOne(browser, mode, repeat, variant, htmlPath) {
   const context = await browser.newContext({
     viewport: { width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT },
     deviceScaleFactor: DEVICE_SCALE_FACTOR
   });
   try {
-    return await runOneInContext(context, mode, repeat);
+    return await runOneInContext(context, mode, repeat, variant, htmlPath);
   } finally {
     await context.close().catch(() => {});
   }
@@ -381,51 +393,66 @@ async function main() {
   });
   const browserVersion = browser.version();
   const modes = ['nomesh', 'meshworkers=1', 'meshworkers=2', 'adaptive'];
+  const variants = pairedVariants
+    ? [{ name: 'v37-baseline', html: baselineHtml }, { name: 'v38-optimized', html: optimizedHtml }]
+    : [{ name: 'single', html: singleHtml }];
   const runs = [];
   const save = () => {
     fs.writeFileSync(OUT, JSON.stringify({
-    title: 'V37 eight-chunk mesh-worker A/B',
+    title: pairedVariants ? 'V37 versus V38 eight-chunk mesh-worker A/B' : 'V37 eight-chunk mesh-worker A/B',
     generatedAt: new Date().toISOString(),
     browserVersion,
     configuration: { warmupMs: WARMUP_MS, stationaryMs: STATIONARY_MS, movementMs: MOVEMENT_MS,
       repeats: REPEATS, headless: HEADLESS, viewportWidth: VIEWPORT_WIDTH,
       viewportHeight: VIEWPORT_HEIGHT, deviceScaleFactor: DEVICE_SCALE_FACTOR,
-      rendererMode: HEADLESS ? 'SwiftShader/software' : 'headed/browser-default-GPU' },
+      rendererMode: HEADLESS ? 'SwiftShader/software' : 'headed/browser-default-GPU',
+      pairedComparison: pairedVariants,
+      variants: variants.map(variant => ({ name: variant.name, html: path.basename(variant.html) })) },
     disclaimer: HEADLESS
-      ? 'Headless Chromium uses SwiftShader/software rendering; these results compare this runner only and are not target-GPU FPS claims.'
+      ? 'Headless Chromium uses SwiftShader/software rendering; results compare these builds on this runner only and are not target-GPU FPS claims.'
       : 'Headed Chromium uses the browser default GPU path; record this device/browser/GPU environment with the output.',
+    comparisonMethod: pairedVariants
+      ? 'Both builds use the same browser process, fixed seed, viewport, warm-up and capture windows. Baseline/optimized order alternates within each repeat and worker mode.'
+      : 'Single-build worker-mode comparison.',
     runs
     }, null, 2));
     fs.writeFileSync(CSV_OUT, toCsv(runs));
   };
 
-  // Write after each mode so a later launch/terrain timeout cannot erase completed measurements.
+  // Write after every variant/mode so a later launch or terrain timeout cannot erase completed measurements.
   save();
   for (let repeat = 0; repeat < REPEATS; repeat++) {
-    // Rotate order between repeats to reduce warm-cache and run-order bias.
+    // Rotate worker-mode order between repeats to reduce warm-cache and run-order bias.
     const order = modes.map((_, i) => modes[(i + repeat) % modes.length]);
-    for (const mode of order) {
-      try {
-        runs.push(await runOne(browser, mode, repeat + 1));
-      } catch (error) {
-        const failed = {
-          mode,
-          repeat: repeat + 1,
-          failed: true,
-          error: String(error.stack || error),
-          endedAt: new Date().toISOString()
-        };
-        runs.push(failed);
-        console.error('[fps] RUN FAILED', JSON.stringify(failed));
+    for (let modeIndex = 0; modeIndex < order.length; modeIndex++) {
+      const mode = order[modeIndex];
+      // Alternate baseline/optimized first for each worker mode and repeat to reduce drift bias.
+      const variantOrder = pairedVariants && ((repeat + modeIndex) % 2 === 1)
+        ? variants.slice().reverse() : variants;
+      for (const variant of variantOrder) {
+        try {
+          runs.push(await runOne(browser, mode, repeat + 1, variant.name, variant.html));
+        } catch (error) {
+          const failed = {
+            variant: variant.name,
+            mode,
+            repeat: repeat + 1,
+            failed: true,
+            error: String(error.stack || error),
+            endedAt: new Date().toISOString()
+          };
+          runs.push(failed);
+          console.error('[fps] RUN FAILED', JSON.stringify(failed));
+        }
+        save();
       }
-      save();
     }
   }
   await browser.close();
   const failures = runs.filter(run => run.failed ||
     (run.modeCheck && run.modeCheck.confirmed === false));
   console.log('[fps] COMPLETE', OUT, CSV_OUT, 'runs=' + runs.length,
-    'failed-or-unconfirmed=' + failures.length);
+    'paired=' + pairedVariants, 'failed-or-unconfirmed=' + failures.length);
   if (failures.length) process.exitCode = 1;
 }
 main().catch(error => {
