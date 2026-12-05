@@ -1007,7 +1007,7 @@ worker_region = replace_once(
 \t\tthis.cardinal = null;""",
     "release cached snapshot array views on region clear",
 )
-worker_region = worker_region.replace("this.snap.blockStateIndices[cell]", "this.blockStateIndices[cell]")
+worker_region = worker_region.replace("this.snap.blockStateIndices", "this.blockStateIndices")
 worker_region = worker_region.replace("this.snap.skyLightNibbles", "this.skyLightNibbles")
 worker_region = worker_region.replace("this.snap.blockLightNibbles", "this.blockLightNibbles")
 write(worker_region_rel, worker_region)
