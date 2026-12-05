@@ -136,11 +136,11 @@ async function closeMenu(page) {
   }
 }
 
-async function findSlot(state, itemId, min = 0, max = 999) {
+function findSlot(state, itemId, min = 0, max = 999) {
   return state.slots.find(s => s.index >= min && s.index <= max && s.active && s.id === itemId && s.count > 0) || null;
 }
 
-async function findEmptySlot(state, min = 9, max = 35, exclude = []) {
+function findEmptySlot(state, min = 9, max = 35, exclude = []) {
   return state.slots.find(s => s.index >= min && s.index <= max && s.active &&
     s.count === 0 && !exclude.includes(s.index)) || null;
 }
