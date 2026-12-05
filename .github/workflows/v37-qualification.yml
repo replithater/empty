@@ -224,29 +224,52 @@ jobs:
           mkdir -p "$ARTIFACTS" qualification-logs gameplay-results
 
           # Phase A: pristine V37 renderer plus identical test-only browser instrumentation.
-          rm -f "$OUTPUT" "$BASELINE"
-          set +e
-          bash "$HANDOFF/BUILD/build-standalone.sh" > qualification-logs/full-build-v37-baseline.log 2>&1
-          BUILD_STATUS=$?
-          set -e
-          cat qualification-logs/full-build-v37-baseline.log
-          if [ "$BUILD_STATUS" -ne 0 ]; then
-            if [ -s "$OUTPUT" ] && grep -Fq '[single-html] ERROR: lean standalone exceeded the 76 MB target' qualification-logs/full-build-v37-baseline.log; then
-              echo "V37_BASELINE_BUILD_STATUS=size-policy-warning" | tee -a qualification-logs/build-status.txt
+          # Restore only a checksum-verified artifact keyed by the immutable handoff and preparation scripts.
+          BASELINE_CACHE_HIT=false
+          rm -f "$OUTPUT"
+          if [ -s "$BASELINE" ] && [ -s "$BASELINE.sha256" ]; then
+            EXPECTED_BASELINE_SHA="$(cat "$BASELINE.sha256")"
+            ACTUAL_BASELINE_SHA="$(sha256sum "$BASELINE" | awk '{print $1}')"
+            if [ "$EXPECTED_BASELINE_SHA" = "$ACTUAL_BASELINE_SHA" ]; then
+              BASELINE_CACHE_HIT=true
+              cp "$BASELINE" "$OUTPUT"
+              printf 'V37 baseline restored from verified cache (sha256=%s)\n' "$ACTUAL_BASELINE_SHA" \
+                | tee qualification-logs/full-build-v37-baseline.log
+              echo "V37_BASELINE_BUILD_STATUS=cache-hit" | tee -a qualification-logs/build-status.txt
               stat -c 'V37_BASELINE_HTML_BYTES=%s' "$OUTPUT" | tee -a qualification-logs/build-status.txt
-              echo "::warning::V37 baseline HTML was produced, but the 76 MB size policy rejected it."
             else
-              echo "::error::V37 baseline standalone build failed."
-              exit "$BUILD_STATUS"
+              echo "::warning::Cached V37 baseline checksum did not match; rebuilding the immutable baseline."
+              rm -f "$BASELINE" "$BASELINE.sha256"
             fi
-          else
-            echo "V37_BASELINE_BUILD_STATUS=success" | tee -a qualification-logs/build-status.txt
-            stat -c 'V37_BASELINE_HTML_BYTES=%s' "$OUTPUT" | tee -a qualification-logs/build-status.txt
           fi
-          test -s "$OUTPUT"
-          python3 .github/workflows/patch-v37-inline-epk.py "$OUTPUT" \
-            2>&1 | tee qualification-logs/inline-epk-v37-baseline.log
-          cp "$OUTPUT" "$BASELINE"
+
+          if [ "$BASELINE_CACHE_HIT" != true ]; then
+            rm -f "$OUTPUT" "$BASELINE" "$BASELINE.sha256"
+            set +e
+            bash "$HANDOFF/BUILD/build-standalone.sh" > qualification-logs/full-build-v37-baseline.log 2>&1
+            BUILD_STATUS=$?
+            set -e
+            cat qualification-logs/full-build-v37-baseline.log
+            if [ "$BUILD_STATUS" -ne 0 ]; then
+              if [ -s "$OUTPUT" ] && grep -Fq '[single-html] ERROR: lean standalone exceeded the 76 MB target' qualification-logs/full-build-v37-baseline.log; then
+                echo "V37_BASELINE_BUILD_STATUS=size-policy-warning" | tee -a qualification-logs/build-status.txt
+                stat -c 'V37_BASELINE_HTML_BYTES=%s' "$OUTPUT" | tee -a qualification-logs/build-status.txt
+                echo "::warning::V37 baseline HTML was produced, but the 76 MB size policy rejected it."
+              else
+                echo "::error::V37 baseline standalone build failed."
+                exit "$BUILD_STATUS"
+              fi
+            else
+              echo "V37_BASELINE_BUILD_STATUS=success" | tee -a qualification-logs/build-status.txt
+              stat -c 'V37_BASELINE_HTML_BYTES=%s' "$OUTPUT" | tee -a qualification-logs/build-status.txt
+            fi
+            test -s "$OUTPUT"
+            python3 .github/workflows/patch-v37-inline-epk.py "$OUTPUT" \
+              2>&1 | tee qualification-logs/inline-epk-v37-baseline.log
+            cp "$OUTPUT" "$BASELINE"
+            sha256sum "$BASELINE" | awk '{print $1}' > "$BASELINE.sha256"
+          fi
+          test -s "$OUTPUT" && test -s "$BASELINE"
 
           # Phase B: apply the complete V38 renderer/worker/upload overlay on the same source.
           python3 "$GITHUB_WORKSPACE/ci/apply_v38_progressive_uploads.py" \
