@@ -970,6 +970,48 @@ if light_writer_changes != 1:
     raise SystemExit(f"expected one packed-light writer to replace, found {light_writer_changes}")
 write(snapshot_builder_rel, snapshot_builder)
 
+# V38-I: bind snapshot backing arrays once per region load instead of following
+# the snap object on each block-state and packed-light query.
+worker_region_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java"
+worker_region = read(worker_region_rel)
+worker_region = replace_once(
+    worker_region,
+    """\tprivate SectionSnapshot snap;
+\tprivate final BlockState air;""",
+    """\tprivate SectionSnapshot snap;
+\tprivate int[] blockStateIndices;
+\tprivate byte[] blockLightNibbles;
+\tprivate byte[] skyLightNibbles;
+\tprivate final BlockState air;""",
+    "add cached snapshot array views",
+)
+worker_region = replace_once(
+    worker_region,
+    """\t\tthis.snap = snap;
+\t\tint[] palette = snap.blockStatePalette;""",
+    """\t\tthis.snap = snap;
+\t\tthis.blockStateIndices = snap.blockStateIndices;
+\t\tthis.blockLightNibbles = snap.blockLightNibbles;
+\t\tthis.skyLightNibbles = snap.skyLightNibbles;
+\t\tint[] palette = snap.blockStatePalette;""",
+    "bind snapshot array views on region load",
+)
+worker_region = replace_once(
+    worker_region,
+    """\t\tthis.snap = null;
+\t\tthis.cardinal = null;""",
+    """\t\tthis.snap = null;
+\t\tthis.blockStateIndices = null;
+\t\tthis.blockLightNibbles = null;
+\t\tthis.skyLightNibbles = null;
+\t\tthis.cardinal = null;""",
+    "release cached snapshot array views on region clear",
+)
+worker_region = worker_region.replace("this.snap.blockStateIndices[cell]", "this.blockStateIndices[cell]")
+worker_region = worker_region.replace("this.snap.skyLightNibbles", "this.skyLightNibbles")
+worker_region = worker_region.replace("this.snap.blockLightNibbles", "this.blockLightNibbles")
+write(worker_region_rel, worker_region)
+
 # Compile/run the tint-source identity-cache regression.
 tint_cache_test_rel = "tools/v37-gpu-upload-budget-tests/TintSourceIdentityCacheTest.java"
 tint_cache_test = (engine_source_dir / "TintSourceIdentityCacheTest.java").read_text()
@@ -1381,6 +1423,7 @@ staging = (root / "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.ja
 uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java").read_text()
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
+worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
 
 assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
 assert "remainingBytes()" in budget and "remainingAllocations()" in budget, "strict budget must expose remaining allowance"
@@ -1412,6 +1455,18 @@ assert not re.search(r"\b(?:this\.)?biomeQuartIds\s*\[[^\]]+\]\s*(?:=|\+=|\|=|&=
 assert "Arrays.fill(this.sparseTints" not in snapshot_builder, "sparse tint references should not be cleared twice"
 assert "Arrays.fill(scratch.sparseTints, null)" in snapshot_builder, "release must clear sparse tint references before pooling scratch"
 assert "sparseTints[r] = captureTintValues" in snapshot_builder, "every sparse tint row must be overwritten during build"
+assert "private int[] blockStateIndices;" in worker_region, "worker region must cache the block-state index array"
+assert "private byte[] blockLightNibbles;" in worker_region, "worker region must cache block-light bytes"
+assert "private byte[] skyLightNibbles;" in worker_region, "worker region must cache sky-light bytes"
+assert "this.blockStateIndices = snap.blockStateIndices;" in worker_region, "snapshot arrays must bind during load"
+assert "this.blockLightNibbles = snap.blockLightNibbles;" in worker_region, "block-light view must bind during load"
+assert "this.skyLightNibbles = snap.skyLightNibbles;" in worker_region, "sky-light view must bind during load"
+assert "this.blockStateIndices = null;" in worker_region, "clear must release cached block-state indices"
+assert "this.blockLightNibbles = null;" in worker_region, "clear must release cached block-light bytes"
+assert "this.skyLightNibbles = null;" in worker_region, "clear must release cached sky-light bytes"
+assert "this.snap.blockStateIndices" not in worker_region, "hot state lookup still dereferences snapshot arrays"
+assert "this.snap.skyLightNibbles" not in worker_region, "hot sky-light lookup still dereferences snapshot arrays"
+assert "this.snap.blockLightNibbles" not in worker_region, "hot block-light lookup still dereferences snapshot arrays"
 assert "BlockState lastTintState = null;" in snapshot_builder, "snapshot builder must initialize its tint-state identity cache"
 assert "if (state != lastTintState)" in snapshot_builder, "tint source cache must key by block-state identity"
 assert "lastTintSources = blockColors.getTintSources(state);" in snapshot_builder, "tint source lookup must happen only on identity cache misses"
@@ -1436,3 +1491,4 @@ print("V38 progressive GPU uploads, bounded worker-result fairness, and per-aren
 print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")
 print("V38-H consecutive block-state tint-source cache applied.")
+print("V38-I worker region snapshot array views cached on load and released on clear.")
