@@ -1468,7 +1468,7 @@ section_snapshot = replace_once(
 section_snapshot = replace_once(
     section_snapshot,
     "public int[] blockStatePalette;",
-    "public int[] blockStatePalette;\\n\\t/** Number of valid IDs in the reusable palette backing array. */\\n\\tpublic int blockStatePaletteCount;",
+    "public int[] blockStatePalette;\n\t/** Number of valid IDs in the reusable palette backing array. */\n\tpublic int blockStatePaletteCount;",
     "add active block-state palette prefix length",
 )
 write(section_snapshot_rel, section_snapshot)
