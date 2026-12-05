@@ -60,8 +60,8 @@ checks = {
         and "uses: actions/cache/save@v4" in WORKFLOW
         and "Save verified official 26.2 audio object cache" in WORKFLOW
     ),
-    "audio cache saving is non-blocking": (
-        WORKFLOW[WORKFLOW.index("Save verified official 26.2 audio object cache"):WORKFLOW.index("Check browser gameplay and FPS harness syntax")].find("continue-on-error: true") >= 0
+    "audio cache saving is non-blocking and has no duplicate YAML keys": (
+        WORKFLOW[WORKFLOW.index("Save verified official 26.2 audio object cache"):WORKFLOW.index("Check browser gameplay and FPS harness syntax")].count("continue-on-error: true") == 1
     ),
     "audio cache restore and save use the same asset-index key": (
         len([line for line in WORKFLOW.splitlines() if line.strip().startswith("key: v37-audio-objects-")]) == 2
