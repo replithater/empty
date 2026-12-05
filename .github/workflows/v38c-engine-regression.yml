@@ -26,6 +26,7 @@ on:
       - "engine/iterate-tint-mask-set-bits"
       - "engine/split-tint-writer-hot-loops"
       - "engine/cache-worker-tint-resolver-row"
+      - "engine/sparse-tint-decode-reader"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -105,6 +106,8 @@ jobs:
           grep -Fq "V38-R MeshJobCodec serializes tint values by set-bit iteration" engine-results/v38-overlay.log
           grep -Fq "TintResolverRowCacheTest PASS knownRows=4 unknownRows=-1 repeatedIdentity=true reset=true" engine-results/v38-overlay.log
           grep -Fq "V38-T worker region caches tint resolver identity rows" engine-results/v38-overlay.log
+          grep -Fq "TintMaskValueReaderTest PASS productionCells=5832 patterns=7 sparseAndDense=true partialTail=true" engine-results/v38-overlay.log
+          grep -Fq "V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
@@ -141,6 +144,7 @@ jobs:
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
                -o -name "TintMaskValueWriter.java" \
                -o -name "TintResolverRowCache.java" \
+               -o -name "TintMaskValueReader.java" \
                -o -name "MeshResultCodec.java" \
                -o -name "MeshSortIndexWriter.java" \
                -o -name "MeshWorkerRuntime.java" -o -name "WorkerRenderSectionRegion.java" \

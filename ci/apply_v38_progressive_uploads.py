@@ -1061,6 +1061,10 @@ tint_mask_writer_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/Ti
 tint_mask_writer_source = (engine_source_dir / "TintMaskValueWriter.java").read_text()
 write(tint_mask_writer_rel, tint_mask_writer_source)
 
+tint_mask_reader_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueReader.java"
+tint_mask_reader_source = (engine_source_dir / "TintMaskValueReader.java").read_text()
+write(tint_mask_reader_rel, tint_mask_reader_source)
+
 mesh_job_codec = read(mesh_job_codec_rel)
 mesh_job_codec = replace_once(
     mesh_job_codec,
@@ -1074,6 +1078,26 @@ mesh_job_codec = replace_once(
     "serialize only tint-mask set bits in ascending order",
 )
 write(mesh_job_codec_rel, mesh_job_codec)
+
+# V38-U: sparse rows use a bulk sentinel fill plus set-bit reads; dense rows retain
+# a single pass to avoid filling and then overwriting most of the row.
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    """\t\t\tint[] row = new int[SectionSnapshot.TINT_CELLS];
+\t\t\tfor (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i) {
+\t\t\t\trow[i] = (mask[i >> 3] & (1 << (i & 7))) != 0 ? buf.getInt() : -1;
+\t\t\t}""",
+    """\t\t\tint[] row = new int[SectionSnapshot.TINT_CELLS];
+\t\t\tTintMaskValueReader.readPresentValues(buf, mask, row, valueCount, SectionSnapshot.TINT_CELLS);""",
+    "decode sparse tint rows by density-aware mask iteration",
+)
+write(mesh_job_codec_rel, mesh_job_codec)
+
+# Compile/run sparse/dense decode equivalence and partial-tail tests.
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_tint_mask_value_reader.py")],
+    check=True,
+)
 
 # Compile/run sparse and dense serialization equivalence tests.
 subprocess.run(
@@ -1846,6 +1870,7 @@ mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java"
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
+tint_mask_reader = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueReader.java").read_text()
 section_snapshot = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text()
 snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
 
@@ -1906,6 +1931,14 @@ assert "Integer.numberOfTrailingZeros(bits)" in tint_writer and "bits &= bits - 
 assert "int fullBytes = tintCellCount >>> 3;" in tint_writer and "int tailBits = tintCellCount & 7;" in tint_writer, "tint mask byte prefix and partial tail must be split before iteration"
 assert "if (cell < tintCellCount)" not in tint_writer, "per-set-bit tint cell bounds branch remains"
 assert "sparse ? row[next++] : row[cell]" not in tint_writer, "per-set-bit sparse/dense mode branch remains"
+decode_tints_start = mesh_job_codec.index("int[][] tints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];")
+decode_tints_end = mesh_job_codec.index("s.tintMask = tintMask;", decode_tints_start)
+decode_tints_section = mesh_job_codec[decode_tints_start:decode_tints_end]
+assert "TintMaskValueReader.readPresentValues(buf, mask, row, valueCount, SectionSnapshot.TINT_CELLS);" in decode_tints_section, "job decoder must use density-aware tint mask reader"
+assert "for (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i)" not in decode_tints_section, "legacy dense per-cell tint decode remains"
+assert "valueCount > (tintCellCount >>> 1)" in tint_mask_reader, "decoder must retain density-based strategy selection"
+assert "Arrays.fill(row, -1);" in tint_mask_reader, "sparse decoding must initialize absent cells to -1"
+assert "Integer.numberOfTrailingZeros(bits)" in tint_mask_reader and "bits &= bits - 1;" in tint_mask_reader, "sparse decoding must visit set bits only"
 assert "TINT_RESOLVER_COUNT = 4" in section_snapshot, "scalar tint-count storage requires exactly four resolver rows"
 assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
 coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
@@ -1991,6 +2024,7 @@ print("V38-O MeshJobCodec stores the four tint row counts in scalars while retai
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
 print("V38-R MeshJobCodec serializes tint values by set-bit iteration instead of a dense 5,832-cell scan.")
+print("V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration and dense rows by a single pass.")
 print("V38-T worker region caches tint resolver identity rows and resets the cache at snapshot boundaries.")
 print("V38-Q tint mask uses unconditional idempotent byte OR without a per-cell branch.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
