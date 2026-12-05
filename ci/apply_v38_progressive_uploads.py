@@ -984,6 +984,7 @@ block_lighter = replace_java_method(
     "BlockModelLighter.Cache.getShadeBrightness()",
 )
 write(block_lighter_rel, block_lighter)
+print("V38-AX BlockModelLighter replaces two linked position maps with one unified 512-slot primitive table and preserves both 100-entry FIFO windows.")
 
 # V38-T: cache resolver identity -> tint row in the reusable worker region. This
 # avoids the four-way identity chain on consecutive calls for the same resolver.
