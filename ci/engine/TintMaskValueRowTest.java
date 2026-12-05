@@ -117,10 +117,14 @@ public final class TintMaskValueRowTest {
         final byte[] orderBytes = encodeValues(orderMask, orderCells, orderValues);
         final TintMaskValueRow orderRow = TintMaskValueRow.readPresentValues(
                 ByteBuffer.wrap(orderBytes).order(ByteOrder.LITTLE_ENDIAN), orderMask, 6, orderCells);
+        int expectedRank = 0;
         for (int cell = 0; cell < orderCells; ++cell) {
             final boolean present = (orderMask[cell >>> 3] & (1 << (cell & 7))) != 0;
-            check(orderRow.get(cell) == (present ? orderValues[Integer.bitCount(orderMask[0] & ((1 << (cell & 7)) - 1))] : -1)
-                    || cell >= 8, "set-bit rank must preserve ascending cell order");
+            check(orderRow.get(cell) == (present ? orderValues[expectedRank] : -1),
+                    "set-bit rank must preserve ascending cell order at " + cell);
+            if (present) {
+                ++expectedRank;
+            }
         }
 
         System.out.println("TintMaskValueRowTest PASS productionCells=" + productionCells
