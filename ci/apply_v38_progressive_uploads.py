@@ -1133,6 +1133,22 @@ section_compiler = replace_once(
 )
 write(section_compiler_rel, section_compiler)
 
+# Keep the V35 source guard aligned with the new center-only cell-offset lookup.
+# Its original assertion named the prior world-coordinate call, which this cursor
+# deliberately replaces while preserving the center/neighbor bounds contract.
+worker_source_guard_rel = "tools/v35-worker-scratch-tests/source-guards.py"
+worker_source_guard = read(worker_source_guard_rel)
+worker_source_guard = replace_once(
+    worker_source_guard,
+    """need("workerRegion.getCenterPaletteIndex(blockX, blockY, blockZ)" in sc,
+     "worker center-cell lookup avoids generic neighbor bounds checks")""",
+    """need("workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell)" in sc
+     and "workerPaletteCell += CenterPaletteCellCursor.X_STRIDE" in sc,
+     "worker center-cell lookup avoids generic neighbor bounds checks")""",
+    "update V35 center-cell source guard for incremental palette cursor",
+)
+write(worker_source_guard_rel, worker_source_guard)
+
 # Compile/run the exhaustive equivalence regression for the combined predicate.
 volume_bounds_test_rel = "tools/v37-gpu-upload-budget-tests/VolumeCellBoundsTest.java"
 volume_bounds_test = (engine_source_dir / "VolumeCellBoundsTest.java").read_text()
