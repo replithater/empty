@@ -13,12 +13,15 @@ on:
       - "ci/prepare_v37_audio.py"
       - "ci/v37-gameplay-inventory.mjs"
       - "ci/v37-fps-eight-chunk-ab.mjs"
+      - "ci/v37-fps-sample-policy.mjs"
+      - "ci/test_v37_fps_sample_policy.mjs"
       - "ci/summarize_v38_paired_benchmark.py"
       - "ci/test_summarize_v38_paired_benchmark.py"
   pull_request:
     branches:
       - main
       - engine/skip-bufferbuilder-noop-vertex-finalization
+      - engine/paired-benchmark-summary-pr43
     paths:
       - ".github/workflows/v37-qualification.yml"
       - ".github/workflows/patch-v37-inline-epk.py"
@@ -29,6 +32,8 @@ on:
       - "ci/prepare_v37_audio.py"
       - "ci/v37-gameplay-inventory.mjs"
       - "ci/v37-fps-eight-chunk-ab.mjs"
+      - "ci/v37-fps-sample-policy.mjs"
+      - "ci/test_v37_fps_sample_policy.mjs"
       - "ci/summarize_v38_paired_benchmark.py"
       - "ci/test_summarize_v38_paired_benchmark.py"
   release:
@@ -40,7 +45,7 @@ permissions:
 
 concurrency:
   group: v37-qualification-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   qualify:
@@ -199,12 +204,16 @@ jobs:
           set -euo pipefail
           node --check ci/v37-gameplay-inventory.mjs
           node --check ci/v37-fps-eight-chunk-ab.mjs
+          node --check ci/v37-fps-sample-policy.mjs
+          node --check ci/test_v37_fps_sample_policy.mjs
+          node ci/test_v37_fps_sample_policy.mjs
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
           python3 -m py_compile ci/summarize_v38_paired_benchmark.py ci/test_summarize_v38_paired_benchmark.py
           python3 ci/test_summarize_v38_paired_benchmark.py
           echo "Gameplay, FPS harness, and paired-summary checks passed."
 
       - name: Build paired V37 baseline and V38 optimized standalone HTML
+        id: paired-build
         shell: bash
         run: |
           set -euo pipefail
@@ -218,11 +227,24 @@ jobs:
 
           # Phase A: pristine V37 renderer plus identical test-only browser instrumentation.
           rm -f "$OUTPUT" "$BASELINE"
-          set +e
-          bash "$HANDOFF/BUILD/build-standalone.sh" > qualification-logs/full-build-v37-baseline.log 2>&1
-          BUILD_STATUS=$?
-          set -e
-          cat qualification-logs/full-build-v37-baseline.log
+          BUILD_LOG="qualification-logs/full-build-v37-baseline.log"
+          BUILD_STATUS=1
+          for attempt in 1 2 3; do
+            rm -f "$OUTPUT"
+            set +e
+            bash "$HANDOFF/BUILD/build-standalone.sh" > "$BUILD_LOG" 2>&1
+            BUILD_STATUS=$?
+            set -e
+            if [ "$BUILD_STATUS" -eq 0 ]; then
+              break
+            fi
+            if [ "$attempt" -ge 3 ] || ! grep -Fq 'status code 429' "$BUILD_LOG"; then
+              break
+            fi
+            echo "::warning::Maven Central returned HTTP 429 during V37 baseline build (attempt $attempt/3); retrying."
+            sleep $((attempt * 15))
+          done
+          cat "$BUILD_LOG"
           if [ "$BUILD_STATUS" -ne 0 ]; then
             if [ -s "$OUTPUT" ] && grep -Fq '[single-html] ERROR: lean standalone exceeded the 76 MB target' qualification-logs/full-build-v37-baseline.log; then
               echo "V37_BASELINE_BUILD_STATUS=size-policy-warning" | tee -a qualification-logs/build-status.txt
@@ -253,11 +275,24 @@ jobs:
 
           # Phase C: compile the optimized renderer from clean outputs.
           rm -f "$OUTPUT" "$OPTIMIZED"
-          set +e
-          bash "$HANDOFF/BUILD/build-standalone.sh" > qualification-logs/full-build-v38-optimized.log 2>&1
-          BUILD_STATUS=$?
-          set -e
-          cat qualification-logs/full-build-v38-optimized.log
+          BUILD_LOG="qualification-logs/full-build-v38-optimized.log"
+          BUILD_STATUS=1
+          for attempt in 1 2 3; do
+            rm -f "$OUTPUT"
+            set +e
+            bash "$HANDOFF/BUILD/build-standalone.sh" > "$BUILD_LOG" 2>&1
+            BUILD_STATUS=$?
+            set -e
+            if [ "$BUILD_STATUS" -eq 0 ]; then
+              break
+            fi
+            if [ "$attempt" -ge 3 ] || ! grep -Fq 'status code 429' "$BUILD_LOG"; then
+              break
+            fi
+            echo "::warning::Maven Central returned HTTP 429 during V38 optimized build (attempt $attempt/3); retrying."
+            sleep $((attempt * 15))
+          done
+          cat "$BUILD_LOG"
           if [ "$BUILD_STATUS" -ne 0 ]; then
             if [ -s "$OUTPUT" ] && grep -Fq '[single-html] ERROR: lean standalone exceeded the 76 MB target' qualification-logs/full-build-v38-optimized.log; then
               echo "V38_OPTIMIZED_BUILD_STATUS=size-policy-warning" | tee -a qualification-logs/build-status.txt
@@ -290,12 +325,14 @@ jobs:
           key: v37-playwright-${{ runner.os }}-chromium-${{ env.PLAYWRIGHT_VERSION }}
 
       - name: Install Playwright Chromium
+        id: playwright-install
         run: |
           set -euo pipefail
           npm install --no-save --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}"
           npx playwright install --with-deps chromium
 
       - name: Serve the built V37 standalone HTML
+        id: serve-paired-html
         run: |
           set -euo pipefail
           HANDOFF="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202"
@@ -324,7 +361,7 @@ jobs:
             2>&1 | tee gameplay-results/gameplay-inventory.log
 
       - name: Run alternating paired V37/V38 eight-chunk renderer A/B
-        if: always()
+        if: always() && steps.paired-build.outcome == 'success' && steps.playwright-install.outcome == 'success' && steps.serve-paired-html.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 180
         env:

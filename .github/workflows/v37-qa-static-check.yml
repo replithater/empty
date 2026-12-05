@@ -33,6 +33,12 @@ jobs:
           set -euo pipefail
           node --check ci/v37-gameplay-inventory.mjs
           node --check ci/v37-fps-eight-chunk-ab.mjs
+          node --check ci/v37-fps-sample-policy.mjs
+          node --check ci/test_v37_fps_sample_policy.mjs
+          node ci/test_v37_fps_sample_policy.mjs
+          grep -Fq "MIN_PHASE_FRAME_SAMPLES" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "stationary-frame-samples-below-minimum" ci/v37-fps-eight-chunk-ab.mjs
+          grep -Fq "incomplete-pairs=" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "import { chromium } from 'playwright';" ci/v37-gameplay-inventory.mjs
           grep -Fq "import { chromium } from 'playwright';" ci/v37-fps-eight-chunk-ab.mjs
 
@@ -40,6 +46,25 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
+
+      - name: Compile and run V38 external mesh byte-view regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_external_mesh_byte_view.py
+          python3 ci/test_v38_external_mesh_byte_view.py
+          grep -Fq "ByteBuffer.wrap(src, off, len).order(ByteOrder.nativeOrder())" ci/apply_v38_progressive_uploads.py
+          grep -Fq "this.externalBuffer = externalBuffer.slice().order(externalBuffer.order())" ci/apply_v38_progressive_uploads.py
+
+      - name: Compile and run bounded staged-upload queue-walk regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_staged_upload_queue_walk_policy.py
+          python3 ci/test_v38_staged_upload_queue_walk_policy.py
+          grep -Fq "MAX_QUEUE_SCAN = 64" ci/engine/StagedUploadQueueWalkPolicy.java
+          grep -Fq "MAX_CANCELLATIONS_PER_TURN = 128" ci/engine/StagedUploadQueueWalkPolicy.java
+          grep -Fq "StagedUploadQueueWalkPolicy.maxEntriesToVisit" ci/apply_v38_progressive_uploads.py
+          grep -Fq "StagedUploadQueueWalkPolicy.shouldStopForBudget" ci/apply_v38_progressive_uploads.py
+          grep -Fq "if (this.skippedStagedAllocations.add(" ci/apply_v38_progressive_uploads.py
 
       - name: Compile and run V38 worker-result fairness regression
         run: |

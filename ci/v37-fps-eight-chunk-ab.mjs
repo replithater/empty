@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { collectValidFrameIntervals } from './v37-fps-sample-policy.mjs';
 
 const baselineHtml = process.env.V37_BENCH_BASELINE_HTML || null;
 const optimizedHtml = process.env.V38_BENCH_OPTIMIZED_HTML || null;
@@ -18,6 +19,8 @@ const WARMUP_MS = Number(process.env.V37_BENCH_WARMUP_MS || 60000);
 const STATIONARY_MS = Number(process.env.V37_BENCH_STATIONARY_MS || 45000);
 const MOVEMENT_MS = Number(process.env.V37_BENCH_MOVEMENT_MS || 60000);
 const REPEATS = Number(process.env.V37_BENCH_REPEATS || 3);
+const MIN_PHASE_FRAME_SAMPLES = Number(process.env.V37_BENCH_MIN_PHASE_FRAME_SAMPLES || 8);
+const MAX_VALID_FRAME_MS = Number(process.env.V37_BENCH_MAX_FRAME_MS || 30000);
 const HEADLESS = !['0', 'false', 'no'].includes(String(process.env.V37_BENCH_HEADLESS || '1').toLowerCase());
 const VIEWPORT_WIDTH = Number(process.env.V37_BENCH_VIEWPORT_WIDTH || 1440);
 const VIEWPORT_HEIGHT = Number(process.env.V37_BENCH_VIEWPORT_HEIGHT || 900);
@@ -37,7 +40,7 @@ function percentile(sorted, q) {
 }
 
 function summarize(frames) {
-  const valid = frames.filter(x => Number.isFinite(x) && x > 0.1 && x < 1000).sort((a, b) => a - b);
+  const valid = collectValidFrameIntervals(frames, MAX_VALID_FRAME_MS).sort((a, b) => a - b);
   if (!valid.length) return { samples: 0 };
   const p50 = percentile(valid, 0.50);
   const p95 = percentile(valid, 0.95);
@@ -210,7 +213,7 @@ function pairedImprovementPct(baseline, optimized, higherIsBetter) {
   return (higherIsBetter ? after - before : before - after) / Math.abs(before) * 100;
 }
 
-function buildPairedComparisons(runs, modes, repeats) {
+function buildPairedComparisons(runs, modes, repeats, minFrameSamples) {
   const pairs = [];
   for (let repeat = 1; repeat <= repeats; repeat++) {
     for (const mode of modes) {
@@ -226,6 +229,8 @@ function buildPairedComparisons(runs, modes, repeats) {
         const before = baseline[phase] || {};
         const after = optimized[phase] || {};
         return {
+          baselineSamples: Number(before.samples) || 0,
+          optimizedSamples: Number(after.samples) || 0,
           medianFpsImprovementPct: pairedImprovementPct(before.medianFps, after.medianFps, true),
           onePercentLowImprovementPct: pairedImprovementPct(before.onePercentLowFps, after.onePercentLowFps, true),
           p95FrameTimeReductionPct: pairedImprovementPct(before.p95FrameMs, after.p95FrameMs, false),
@@ -236,10 +241,32 @@ function buildPairedComparisons(runs, modes, repeats) {
             ? before.framesOver50ms - after.framesOver50ms : null
         };
       };
+      const baselineStationarySamples = Number(baseline.stationary?.samples) || 0;
+      const optimizedStationarySamples = Number(optimized.stationary?.samples) || 0;
+      const baselineMovementSamples = Number(baseline.movement?.samples) || 0;
+      const optimizedMovementSamples = Number(optimized.movement?.samples) || 0;
+      const incompleteReasons = [];
+      if (baselineStationarySamples < minFrameSamples || optimizedStationarySamples < minFrameSamples) {
+        incompleteReasons.push('stationary-frame-samples-below-minimum');
+      }
+      if (baselineMovementSamples < minFrameSamples || optimizedMovementSamples < minFrameSamples) {
+        incompleteReasons.push('movement-frame-samples-below-minimum');
+      }
+      if (mode !== 'nomesh' && (baseline.modeCheck?.confirmed !== true || optimized.modeCheck?.confirmed !== true)) {
+        incompleteReasons.push('worker-mode-not-confirmed');
+      }
+      if ((Number(baseline.pageErrors) || 0) > 0 || (Number(optimized.pageErrors) || 0) > 0) {
+        incompleteReasons.push('browser-page-errors');
+      }
       pairs.push({
         mode,
         repeat,
-        complete: true,
+        complete: incompleteReasons.length === 0,
+        incompleteReasons,
+        frameSamples: {
+          baseline: { stationary: baselineStationarySamples, movement: baselineMovementSamples },
+          optimized: { stationary: optimizedStationarySamples, movement: optimizedMovementSamples }
+        },
         terrainReadyMsReductionPct: pairedImprovementPct(
           baseline.timeToWorldTerrainReadyMs, optimized.timeToWorldTerrainReadyMs, false),
         stationary: phaseSummary('stationary'),
@@ -482,13 +509,15 @@ async function main() {
     : [{ name: 'single', html: singleHtml }];
   const runs = [];
   const save = () => {
-    const pairedComparisons = pairedVariants ? buildPairedComparisons(runs, modes, REPEATS) : [];
+    const pairedComparisons = pairedVariants ? buildPairedComparisons(runs, modes, REPEATS, MIN_PHASE_FRAME_SAMPLES) : [];
     fs.writeFileSync(OUT, JSON.stringify({
     title: pairedVariants ? 'V37 versus V38 eight-chunk mesh-worker A/B' : 'V37 eight-chunk mesh-worker A/B',
     generatedAt: new Date().toISOString(),
     browserVersion,
     configuration: { warmupMs: WARMUP_MS, stationaryMs: STATIONARY_MS, movementMs: MOVEMENT_MS,
-      repeats: REPEATS, headless: HEADLESS, viewportWidth: VIEWPORT_WIDTH,
+      repeats: REPEATS, minFrameSamples: MIN_PHASE_FRAME_SAMPLES,
+       maxValidFrameMs: MAX_VALID_FRAME_MS,
+       headless: HEADLESS, viewportWidth: VIEWPORT_WIDTH,
       viewportHeight: VIEWPORT_HEIGHT, deviceScaleFactor: DEVICE_SCALE_FACTOR,
       rendererMode: HEADLESS ? 'SwiftShader/software' : 'headed/browser-default-GPU',
       pairedComparison: pairedVariants,
@@ -541,9 +570,13 @@ async function main() {
   await browser.close();
   const failures = runs.filter(run => run.failed ||
     (run.modeCheck && run.modeCheck.confirmed === false));
+  const incompletePairs = pairedVariants
+    ? buildPairedComparisons(runs, modes, REPEATS, MIN_PHASE_FRAME_SAMPLES).filter(pair => !pair.complete)
+    : [];
   console.log('[fps] COMPLETE', OUT, CSV_OUT, 'runs=' + runs.length,
-    'paired=' + pairedVariants, 'failed-or-unconfirmed=' + failures.length);
-  if (failures.length) process.exitCode = 1;
+    'paired=' + pairedVariants, 'failed-or-unconfirmed=' + failures.length,
+    'incomplete-pairs=' + incompletePairs.length, 'min-frame-samples=' + MIN_PHASE_FRAME_SAMPLES);
+  if (failures.length || incompletePairs.length) process.exitCode = 1;
 }
 main().catch(error => {
   console.error('[fps] FAIL', error.stack || error);

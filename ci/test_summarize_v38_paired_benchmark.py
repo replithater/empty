@@ -31,6 +31,14 @@ class PairedBenchmarkSummaryTest(unittest.TestCase):
             "uploadCpuP95ReductionPct": fps_delta - 3,
             "pendingUploadPeakReductionPct": fps_delta - 4,
             "usedHeapPeakReductionPct": fps_delta - 5,
+            "frameSamples": {
+                "baseline": {"stationary": 24, "movement": 24},
+                "optimized": {"stationary": 24, "movement": 24},
+            },
+            "baselinePageErrors": 0,
+            "optimizedPageErrors": 0,
+            "baselineWorkerModeConfirmed": True,
+            "optimizedWorkerModeConfirmed": True,
         }
 
     def test_complete_summary_uses_median_and_range_of_paired_repeats(self):
@@ -64,6 +72,37 @@ class PairedBenchmarkSummaryTest(unittest.TestCase):
         self.assertIn("Measurement status: PARTIAL", summary)
         self.assertIn("Do not interpret missing pairs as zero change", summary)
         self.assertIn("1/3", summary)
+
+    def test_zero_frame_pairs_are_not_complete_even_when_marked_complete(self):
+        pairs = []
+        for mode in MODULE.EXPECTED_MODES:
+            pair = self._pair(mode, 1, 6.0)
+            pair["frameSamples"]["optimized"]["stationary"] = 0
+            pairs.append(pair)
+        summary = MODULE.render_summary({
+            "configuration": {"repeats": 1, "minFrameSamples": 8},
+            "pairedComparisons": pairs,
+        })
+        self.assertIn("Measurement status: INCOMPLETE", summary)
+        self.assertIn("0/4 complete pairs", summary)
+        self.assertIn("Minimum stationary and movement samples per build: 8", summary)
+        self.assertIn("n/a", summary)
+
+    def test_page_errors_and_unconfirmed_worker_modes_are_rejected(self):
+        pairs = []
+        for mode in MODULE.EXPECTED_MODES:
+            pair = self._pair(mode, 1, 5.0)
+            if mode == "meshworkers=2":
+                pair["optimizedWorkerModeConfirmed"] = False
+            if mode == "adaptive":
+                pair["baselinePageErrors"] = 1
+            pairs.append(pair)
+        summary = MODULE.render_summary({
+            "configuration": {"repeats": 1, "minFrameSamples": 8},
+            "pairedComparisons": pairs,
+        })
+        self.assertIn("Measurement status: PARTIAL", summary)
+        self.assertIn("2/4 complete pairs", summary)
 
     def test_empty_results_are_incomplete(self):
         summary = MODULE.render_summary({}, "benchmark JSON not found")

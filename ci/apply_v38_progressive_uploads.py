@@ -425,6 +425,16 @@ write(staging_rel, staging)
 uber_rel = "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
 uber = read(uber_rel)
 
+# Bound queue inspection independently from GPU copy work, and service cancellation
+# through its own capped lane instead of sweeping the upload queue after budget exhaustion.
+staged_upload_policy_rel = "game/src/main/java/com/mojang/blaze3d/vertex/StagedUploadQueueWalkPolicy.java"
+staged_upload_policy_source = (Path(__file__).resolve().parent / "engine" / "StagedUploadQueueWalkPolicy.java").read_text()
+write(staged_upload_policy_rel, staged_upload_policy_source)
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_staged_upload_queue_walk_policy.py")],
+    check=True,
+)
+
 # Maintain a per-arena round-robin cursor independent of hash-map iteration order.
 staged_map_fields = list(re.finditer(
     r"(?m)^[ \t]*private final [^\n]*stagedAllocations[^\n]*;$", uber
@@ -435,7 +445,25 @@ staged_fields_end = staged_map_fields[0].end()
 uber = uber[:staged_fields_end] + """
    private final java.util.ArrayDeque<T> stagedAllocationOrder = new java.util.ArrayDeque<>();
    private final java.util.HashSet<T> stagedAllocationOrderSet = new java.util.HashSet<>();
-   private final java.util.ArrayDeque<T> stagedAllocationDeferredOrder = new java.util.ArrayDeque<>();""" + uber[staged_fields_end:]
+   private final java.util.ArrayDeque<T> stagedAllocationCancellationOrder = new java.util.ArrayDeque<>();""" + uber[staged_fields_end:]
+
+# Enqueue cancellation keys separately when removeAllocation marks a staged replacement.
+cancel_add_pattern = re.compile(
+    r"(?m)^(?P<indent>[ \t]*)this\.skippedStagedAllocations\.add\((?P<key>[^;\n]+)\);"
+)
+uber, cancellation_marker_changes = cancel_add_pattern.subn(
+    lambda match: (
+        match.group("indent") + "if (this.skippedStagedAllocations.add(" + match.group("key") + ")) {\n"
+        + match.group("indent") + "   this.stagedAllocationCancellationOrder.addLast(" + match.group("key") + ");\n"
+        + match.group("indent") + "}"
+    ),
+    uber,
+)
+if cancellation_marker_changes != 1:
+    raise SystemExit(
+        f"expected one staged-allocation cancellation marker to route into its maintenance lane, "
+        f"found {cancellation_marker_changes}"
+    )
 
 old_add = '''   public <U extends T> boolean addAllocation(final U allocationKey, final UberGpuBuffer.UploadCallback<U> callback, final ByteBuffer buffer) {
       StagingBuffer.BufferHandle handle = this.stagingBuffer.tryAppend(buffer);
@@ -491,14 +519,32 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
       int uploadsThisTurn = 0;
       int copyAlignment = this.stagingBuffer.copyAlignment();
 
+      // Cancellation cleanup has a separate, fixed work budget. Each removal is O(1);
+      // tombstones in the ordinary upload queue are discarded when their turn arrives.
+      int cancellationsVisited = 0;
+      while (!this.stagedAllocationCancellationOrder.isEmpty()
+            && cancellationsVisited < StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN) {
+         T cancelledKey = this.stagedAllocationCancellationOrder.removeFirst();
+         ++cancellationsVisited;
+         if (!this.skippedStagedAllocations.remove(cancelledKey)) {
+            continue;
+         }
+         UberGpuBuffer.StagedAllocationEntry<? extends T> cancelled =
+            this.stagedAllocations.remove(cancelledKey);
+         if (cancelled != null) {
+            this.releasePendingAllocation(cancelled);
+            cancelled.close();
+         }
+      }
+
       try (Zone var22 = Profiler.get().zone("uploadStagedAllocations")) {
          int entriesVisitedThisTurn = 0;
-         int maxEntriesToVisitThisTurn = this.stagedAllocationOrder.size();
+         int maxEntriesToVisitThisTurn =
+            StagedUploadQueueWalkPolicy.maxEntriesToVisit(this.stagedAllocationOrder.size(), maxUploadsThisTurn);
 
-         try {
-            while (!this.stagedAllocationOrder.isEmpty()
-                  && entriesVisitedThisTurn < maxEntriesToVisitThisTurn
-                  && uploadsThisTurn < maxUploadsThisTurn) {
+         while (!this.stagedAllocationOrder.isEmpty()
+               && entriesVisitedThisTurn < maxEntriesToVisitThisTurn
+               && uploadsThisTurn < maxUploadsThisTurn) {
             T key = this.stagedAllocationOrder.removeFirst();
             this.stagedAllocationOrderSet.remove(key);
             ++entriesVisitedThisTurn;
@@ -507,124 +553,114 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
                continue;
             }
             try {
-            boolean skipped = this.skippedStagedAllocations.contains(key);
-            long allocationSize = staged.buffer.size();
+               boolean skipped = this.skippedStagedAllocations.contains(key);
+               long allocationSize = staged.buffer.size();
 
-            // Cancellation drains staging ownership without spending the frame's GPU-copy budget.
-            if (skipped) {
-               this.stagedAllocations.remove(key);
-               this.skippedStagedAllocations.remove(key);
-               this.releasePendingAllocation(staged);
-               staged.close();
-               continue;
-            }
-
-            // Empty meshes still complete their replacement without issuing an invalid zero-byte copy.
-            if (allocationSize == 0L) {
-               this.stagedAllocations.remove(key);
-               this.freeAllocation(key);
-               try {
-                  runCallbackUnchecked(key, staged);
-               } finally {
+               // Defensive fallback for a cancellation marker not yet serviced by the side lane.
+               if (skipped) {
+                  this.stagedAllocations.remove(key);
+                  this.skippedStagedAllocations.remove(key);
+                  this.releasePendingAllocation(staged);
                   staged.close();
-               }
-               continue;
-            }
-
-            // Keep scanning for cancellation and empty meshes after the GPU budget is spent.
-            // Defer ordinary uploads in reusable scratch storage, then restore their order at
-            // the front so keys already served this turn remain rotated behind them.
-            if (budget.remainingBytes() < copyAlignment || budget.remainingAllocations() <= 0) {
-               staged.deferredFrames++;
-               this.stagedAllocationDeferredOrder.addLast(key);
-               continue;
-            }
-
-            long remainingBytes = allocationSize - staged.uploadedBytes;
-            long copyBytes = Math.min(remainingBytes, budget.remainingBytes());
-            if (copyBytes < remainingBytes) {
-               copyBytes -= copyBytes % copyAlignment;
-            }
-            if (copyBytes <= 0L || !budget.canUpload(copyBytes)) {
-               staged.deferredFrames++;
-               this.enqueueStagedAllocation(key);
-               continue;
-            }
-
-            // Allocate the replacement separately. The old live mesh remains in allocationMap
-            // until its final replacement slice has been queued.
-            if (staged.pendingAllocation == null) {
-               TlsfAllocator.Allocation allocation = null;
-               for (Pair<TlsfAllocator, UberGpuBuffer.UberGpuBufferHeap> node : this.nodes) {
-                  allocation = node.getFirst().allocate(allocationSize, this.alignSize);
-                  if (allocation != null) {
-                     break;
-                  }
-               }
-
-               if (allocation == null) {
-                  if (allocationSize > this.heapSize) {
-                     throw new IllegalStateException("Staged mesh of " + allocationSize
-                        + " bytes exceeds uber-buffer heap size " + this.heapSize);
-                  }
-                  try (Zone var25 = Profiler.get().zone("createNewHeap")) {
-                     String heapName = String.format(Locale.ROOT, "%s %d", this.name, this.nodes.size());
-                     UberGpuBuffer.UberGpuBufferHeap newHeap =
-                        new UberGpuBuffer.UberGpuBufferHeap(this.heapSize, gpuDevice, this.bufferUsage, heapName);
-                     TlsfAllocator newTlsfAllocator = new TlsfAllocator(newHeap);
-                     this.nodes.add(new Pair<>(newTlsfAllocator, newHeap));
-                     allocation = newTlsfAllocator.allocate(allocationSize, this.alignSize);
-                     newHeapCreatedOrDestroyed = true;
-                  }
-               }
-               if (allocation == null) {
-                  staged.deferredFrames++;
-                  this.enqueueStagedAllocation(key);
                   continue;
                }
-               staged.pendingAllocation = allocation;
-            }
 
-            TlsfAllocator.Allocation pending = staged.pendingAllocation;
-            TlsfAllocator.Heap allocationHeap = pending.getHeap();
-            GpuBuffer destination = ((UberGpuBuffer.UberGpuBufferHeap)allocationHeap).gpuBuffer;
-            long destinationOffset = pending.getOffsetFromHeap() + staged.uploadedBytes;
-            uploader.copyTo(staged.buffer, destination, destinationOffset, staged.uploadedBytes, copyBytes);
-            staged.uploadedBytes += copyBytes;
-            budget.recordUpload(copyBytes);
-            uploadsThisTurn++;
-
-            if (staged.uploadedBytes == allocationSize) {
-               this.stagedAllocations.remove(key);
-               staged.pendingAllocation = null;
-               this.freeAllocation(key);
-               this.allocationMap.put(key, pending);
-               this.allocatedBytes += pending.getSize();
-               try {
-                  runCallbackUnchecked(key, staged);
-               } finally {
-                  staged.close();
+               // Empty meshes still complete their replacement without issuing a zero-byte copy.
+               if (allocationSize == 0L) {
+                  this.stagedAllocations.remove(key);
+                  this.freeAllocation(key);
+                  try {
+                     runCallbackUnchecked(key, staged);
+                  } finally {
+                     staged.close();
+                  }
+                  continue;
                }
-            } else {
-               staged.deferredFrames++;
-               this.enqueueStagedAllocation(key);
-            }
+
+               // A spent budget is a hard stop: rotate this item and leave the unvisited
+               // queue untouched for the next frame. Do not scan the backlog for cleanup.
+               if (StagedUploadQueueWalkPolicy.shouldStopForBudget(
+                     budget.remainingBytes(), budget.remainingAllocations(), copyAlignment)) {
+                  staged.deferredFrames++;
+                  this.requeueStagedAllocationAtFront(key);
+                  break;
+               }
+
+               long remainingBytes = allocationSize - staged.uploadedBytes;
+               long copyBytes = Math.min(remainingBytes, budget.remainingBytes());
+               if (copyBytes < remainingBytes) {
+                  copyBytes -= copyBytes % copyAlignment;
+               }
+               if (copyBytes <= 0L || !budget.canUpload(copyBytes)) {
+                  staged.deferredFrames++;
+                  this.requeueStagedAllocationAtFront(key);
+                  break;
+               }
+
+               // Allocate the replacement separately. The old live mesh remains in allocationMap
+               // until its final replacement slice has been queued.
+               if (staged.pendingAllocation == null) {
+                  TlsfAllocator.Allocation allocation = null;
+                  for (Pair<TlsfAllocator, UberGpuBuffer.UberGpuBufferHeap> node : this.nodes) {
+                     allocation = node.getFirst().allocate(allocationSize, this.alignSize);
+                     if (allocation != null) {
+                        break;
+                     }
+                  }
+
+                  if (allocation == null) {
+                     if (allocationSize > this.heapSize) {
+                        throw new IllegalStateException("Staged mesh of " + allocationSize
+                           + " bytes exceeds uber-buffer heap size " + this.heapSize);
+                     }
+                     try (Zone var25 = Profiler.get().zone("createNewHeap")) {
+                        String heapName = String.format(Locale.ROOT, "%s %d", this.name, this.nodes.size());
+                        UberGpuBuffer.UberGpuBufferHeap newHeap =
+                           new UberGpuBuffer.UberGpuBufferHeap(this.heapSize, gpuDevice, this.bufferUsage, heapName);
+                        TlsfAllocator newTlsfAllocator = new TlsfAllocator(newHeap);
+                        this.nodes.add(new Pair<>(newTlsfAllocator, newHeap));
+                        allocation = newTlsfAllocator.allocate(allocationSize, this.alignSize);
+                        newHeapCreatedOrDestroyed = true;
+                     }
+                  }
+                  if (allocation == null) {
+                     staged.deferredFrames++;
+                     this.enqueueStagedAllocation(key);
+                     continue;
+                  }
+                  staged.pendingAllocation = allocation;
+               }
+
+               TlsfAllocator.Allocation pending = staged.pendingAllocation;
+               TlsfAllocator.Heap allocationHeap = pending.getHeap();
+               GpuBuffer destination = ((UberGpuBuffer.UberGpuBufferHeap)allocationHeap).gpuBuffer;
+               long destinationOffset = pending.getOffsetFromHeap() + staged.uploadedBytes;
+               uploader.copyTo(staged.buffer, destination, destinationOffset, staged.uploadedBytes, copyBytes);
+               staged.uploadedBytes += copyBytes;
+               budget.recordUpload(copyBytes);
+               uploadsThisTurn++;
+
+               if (staged.uploadedBytes == allocationSize) {
+                  this.stagedAllocations.remove(key);
+                  staged.pendingAllocation = null;
+                  this.freeAllocation(key);
+                  this.allocationMap.put(key, pending);
+                  this.allocatedBytes += pending.getSize();
+                  try {
+                     runCallbackUnchecked(key, staged);
+                  } finally {
+                     staged.close();
+                  }
+               } else {
+                  staged.deferredFrames++;
+                  this.enqueueStagedAllocation(key);
+               }
             } catch (RuntimeException | Error failure) {
                // Device/encoder failures must not orphan a still-live staged result.
                if (this.stagedAllocations.containsKey(key)) {
                   this.enqueueStagedAllocation(key);
                }
                throw failure;
-            }
-            }
-         } finally {
-            // Restore deferred keys in reverse-pop/front-add order to preserve their original FIFO order.
-            while (!this.stagedAllocationDeferredOrder.isEmpty()) {
-               T deferredKey = this.stagedAllocationDeferredOrder.removeLast();
-               if (this.stagedAllocations.containsKey(deferredKey)
-                     && this.stagedAllocationOrderSet.add(deferredKey)) {
-                  this.stagedAllocationOrder.addFirst(deferredKey);
-               }
             }
          }
       }
@@ -634,12 +670,13 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
          this.skippedStagedAllocations.clear();
          this.stagedAllocationOrder.clear();
          this.stagedAllocationOrderSet.clear();
-         this.stagedAllocationDeferredOrder.clear();
+         this.stagedAllocationCancellationOrder.clear();
          return this.releaseCompletelyFreeHeaps() || newHeapCreatedOrDestroyed;
       }
       return newHeapCreatedOrDestroyed;
    }
 '''
+
 uber = uber[:method_start] + progressive_method + uber[method_end:]
 
 # Add the pending-allocation release helper beside the existing allocation lookup API.
@@ -647,6 +684,12 @@ lookup_anchor = '''   public TlsfAllocator.@Nullable Allocation getAllocation(fi
 release_helper = '''   private void enqueueStagedAllocation(final T key) {
       if (this.stagedAllocationOrderSet.add(key)) {
          this.stagedAllocationOrder.addLast(key);
+      }
+   }
+
+   private void requeueStagedAllocationAtFront(final T key) {
+      if (this.stagedAllocationOrderSet.add(key)) {
+         this.stagedAllocationOrder.addFirst(key);
       }
    }
 
@@ -741,7 +784,7 @@ new_close = '''   @Override
       this.skippedStagedAllocations.clear();
       this.stagedAllocationOrder.clear();
       this.stagedAllocationOrderSet.clear();
-      this.stagedAllocationDeferredOrder.clear();
+      this.stagedAllocationCancellationOrder.clear();
       this.allocationMap.clear();
       this.allocatedBytes = 0L;
 
@@ -752,6 +795,20 @@ new_close = '''   @Override
       this.nodes.clear();
    }'''
 uber = replace_once(uber, old_close, new_close, "UberGpuBuffer.close")
+
+# When no staged entry remains, the skip set is already considered safe to clear.
+# Clear its matching cancellation tombstones too, otherwise idle arenas retain removed keys.
+uber = replace_once(
+    uber,
+    """      if (this.stagedAllocations.isEmpty()) {
+         this.skippedStagedAllocations.clear();
+      }""",
+    """      if (this.stagedAllocations.isEmpty()) {
+         this.skippedStagedAllocations.clear();
+         this.stagedAllocationCancellationOrder.clear();
+      }""",
+    "release stale cancellation tombstones when arena is idle",
+)
 old_record = '''   private record StagedAllocationEntry<T>(StagingBuffer.BufferHandle buffer, UberGpuBuffer.@Nullable UploadCallback<T> callback) implements AutoCloseable {
       @Override
       public void close() {
@@ -987,7 +1044,20 @@ mesh_result_codec = replace_once(
     "pos = putBuffer(out, pos, mesh.vertexBuffer());",
     "create one vertex view only when writing result bytes",
 )
+# V38-AM: ByteBufferBuilder.Result(byteBuffer) already takes a bounded slice.
+# ByteBuffer.wrap(array, offset, length) supplies the correct position/limit, so
+# making another slice here only allocates a redundant intermediate view per mesh layer.
+mesh_result_codec = replace_once(
+    mesh_result_codec,
+    "ByteBuffer view = ByteBuffer.wrap(src, off, len).slice().order(ByteOrder.nativeOrder());",
+    "ByteBuffer view = ByteBuffer.wrap(src, off, len).order(ByteOrder.nativeOrder());",
+    "reuse the Result-owned slice for external worker vertex bytes",
+)
 write(mesh_result_codec_rel, mesh_result_codec)
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_external_mesh_byte_view.py")],
+    check=True,
+)
 
 # V38-O: the codec has exactly four tint resolver rows; hold their bit counts in
 # primitive locals rather than allocating a four-element int[] for every worker job.
@@ -2154,6 +2224,100 @@ public final class ProgressiveUploadTest {
       check(cleanupStaging.liveHandles() == 2,
          "only the two non-cancelled staging handles remain live");
 
+      // A large cancellation burst is drained in fixed-size batches. Repeating a
+      // remove request for one key must not spend a second cleanup slot.
+      StagingBuffer cancellationCapStaging = new StagingBuffer();
+      UberGpuBuffer<String> cancellationCapArena =
+         new UberGpuBuffer<>("cancellation-cap", 1, 16 * 1024 * 1024, 1, cancellationCapStaging);
+      List<String> cancellationCapCallbacks = new ArrayList<>();
+      final int cancellationCount = 260;
+      for (int i = 0; i < cancellationCount; ++i) {
+         String key = "cancel-burst-" + i;
+         check(cancellationCapArena.addAllocation(key, cancellationCapCallbacks::add, bytes(256)),
+            "stage cancellation-cap entry " + i);
+      }
+      for (int i = 0; i < cancellationCount; ++i) {
+         cancellationCapArena.removeAllocation("cancel-burst-" + i);
+      }
+      cancellationCapArena.removeAllocation("cancel-burst-0");
+      check(cancellationCapArena.eaglerStagedAllocationCount() == cancellationCount,
+         "cancellation requests remain pending until their bounded maintenance turn");
+      for (int turn = 1; turn <= 3; ++turn) {
+         try (StagingBuffer.Uploader uploader = cancellationCapStaging.startUploading()) {
+            cancellationCapArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 4);
+         }
+         int expectedRemaining = Math.max(0, cancellationCount - turn * 128);
+         check(cancellationCapArena.eaglerStagedAllocationCount() == expectedRemaining,
+            "cancellation turn " + turn + " reclaims no more than 128 unique staged entries");
+         check(cancellationCapStaging.liveHandles() == expectedRemaining,
+            "cancellation turn " + turn + " closes only the staging handles it actually reclaimed");
+      }
+      check(cancellationCapCallbacks.isEmpty(),
+         "cancelled burst entries never invoke allocation callbacks");
+
+      // Zero-byte meshes consume CPU queue visits but no GPU copy slots. The real
+      // allocator must therefore stop after its 16-entry scan limit per turn.
+      StagingBuffer emptyMeshStaging = new StagingBuffer();
+      UberGpuBuffer<String> emptyMeshArena =
+         new UberGpuBuffer<>("empty-mesh-scan-cap", 1, 16 * 1024 * 1024, 1, emptyMeshStaging);
+      List<String> emptyMeshCallbacks = new ArrayList<>();
+      final int emptyMeshCount = 260;
+      for (int i = 0; i < emptyMeshCount; ++i) {
+         check(emptyMeshArena.addAllocation("empty-mesh-" + i, emptyMeshCallbacks::add, bytes(0)),
+            "stage zero-byte scan-cap mesh " + i);
+      }
+      for (int turn = 1; turn <= 3; ++turn) {
+         try (StagingBuffer.Uploader uploader = emptyMeshStaging.startUploading()) {
+            emptyMeshArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 4);
+         }
+         int expectedProcessed = turn * 16;
+         check(emptyMeshArena.eaglerStagedAllocationCount() == emptyMeshCount - expectedProcessed,
+            "zero-byte queue scan turn " + turn + " visits exactly 16 entries");
+         check(emptyMeshCallbacks.size() == expectedProcessed,
+            "zero-byte queue scan turn " + turn + " completes exactly 16 callbacks");
+         check(emptyMeshStaging.liveHandles() == emptyMeshCount - expectedProcessed,
+            "zero-byte queue scan turn " + turn + " closes exactly 16 handles");
+      }
+      for (int turn = 4; turn <= 17; ++turn) {
+         try (StagingBuffer.Uploader uploader = emptyMeshStaging.startUploading()) {
+            emptyMeshArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 4);
+         }
+      }
+      check(emptyMeshArena.eaglerStagedAllocationCount() == 0,
+         "bounded zero-byte queue turns eventually drain all entries");
+      check(emptyMeshCallbacks.size() == emptyMeshCount,
+         "each zero-byte staged mesh completes exactly once");
+      check(emptyMeshStaging.liveHandles() == 0,
+         "all zero-byte staging handles release after bounded cleanup");
+
+      // Idle arenas clear skip markers and their queued tombstones together.
+      // Otherwise stale cancellation keys consume bounded cleanup turns later.
+      StagingBuffer idleCancelStaging = new StagingBuffer();
+      UberGpuBuffer<String> idleCancelArena =
+         new UberGpuBuffer<>("idle-cancel-cleanup", 1, 16 * 1024 * 1024, 1, idleCancelStaging);
+      for (int i = 0; i < 129; ++i) {
+         idleCancelArena.removeAllocation("never-staged-" + i);
+      }
+      check(idleCancelArena.eaglerStagedAllocationCount() == 0,
+         "idle cancellation setup has no staged meshes");
+      idleCancelArena.releaseCompletelyFreeHeaps();
+      List<String> idleCancelCallbacks = new ArrayList<>();
+      for (int i = 0; i < 9; ++i) {
+         String key = "fresh-cancel-" + i;
+         check(idleCancelArena.addAllocation(key, idleCancelCallbacks::add, bytes(256)),
+            "stage fresh post-idle cancellation " + i);
+         idleCancelArena.removeAllocation(key);
+      }
+      try (StagingBuffer.Uploader uploader = idleCancelStaging.startUploading()) {
+         idleCancelArena.uploadStagedAllocations(device, uploader, new GpuUploadBudget(0, 1), 1);
+      }
+      check(idleCancelArena.eaglerStagedAllocationCount() == 0,
+         "fresh cancellations are not delayed behind old idle-arena tombstones");
+      check(idleCancelStaging.liveHandles() == 0,
+         "fresh cancellation handles close in the first bounded maintenance turn");
+      check(idleCancelCallbacks.isEmpty(),
+         "fresh cancelled entries do not invoke callbacks");
+
       // A failed GPU copy must requeue its staged mesh instead of orphaning it.
       StagingBuffer failureStaging = new StagingBuffer();
       UberGpuBuffer<String> failureArena =
@@ -2231,8 +2395,9 @@ runner = replace_once(
     runner,
     '''  "$ROOT/tools/v37-gpu-upload-budget-tests/ActualUberGpuBufferTest.java"''',
     '''  "$ROOT/tools/v37-gpu-upload-budget-tests/ActualUberGpuBufferTest.java" \\
+  "$ROOT/game/src/main/java/com/mojang/blaze3d/vertex/StagedUploadQueueWalkPolicy.java" \\
   "$ROOT/tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java"''',
-    "include progressive upload test in javac command",
+    "include staged queue policy and progressive upload test in javac command",
 )
 runner = replace_once(
     runner,
@@ -2243,6 +2408,8 @@ java -cp "$TMP" ProgressiveUploadTest
 python3''',
     "run progressive upload test",
 )
+if "StagedUploadQueueWalkPolicy.java" not in runner:
+    raise SystemExit("V37 GPU upload test javac command must compile the staged queue-walk policy")
 write(runner_rel, runner)
 
 # Keep source guards aligned with the intended V38 contract rather than V37's oversized exception.
@@ -2259,6 +2426,7 @@ dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/Sec
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
+byte_buffer_builder = (root / "game/src/main/java/com/mojang/blaze3d/vertex/ByteBufferBuilder.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
 tint_mask_reader = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueReader.java").read_text()
 section_snapshot = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshot.java").read_text()
@@ -2278,6 +2446,15 @@ assert "this.freeAllocation(key);" in uber, "completed replacement must retire p
 assert "eaglerPartialUploadCount()" in uber, "partial upload telemetry missing"
 assert "eaglerOldestPendingUploadAgeFrames()" in uber, "pending age telemetry missing"
 assert "eaglerOldestPendingUploadBytes()" in uber, "oldest remaining-byte telemetry missing"
+assert "StagedUploadQueueWalkPolicy.maxEntriesToVisit(" in uber, "staged upload queue visits must have a hard per-turn cap"
+assert "StagedUploadQueueWalkPolicy.shouldStopForBudget(" in uber, "budget exhaustion must stop queue inspection immediately"
+assert "this.stagedAllocationCancellationOrder.addLast(" in uber, "staged cancellation must enter the dedicated maintenance lane"
+assert "if (this.skippedStagedAllocations.add(" in uber, "duplicate cancellation requests must not duplicate maintenance-queue entries"
+assert "this.stagedAllocationCancellationOrder.removeFirst()" in uber, "cancellation lane must be drained from its head"
+assert "StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN" in uber, "cancellation cleanup must be capped per turn"
+assert "this.stagedAllocationCancellationOrder.clear()" in uber, "cancellation lane must be released on dispose and complete drain"
+assert "stagedAllocationDeferredOrder" not in uber, "unbounded deferred-key scratch sweep must be removed"
+assert "maxEntriesToVisitThisTurn = this.stagedAllocationOrder.size()" not in uber, "ordinary queue walk must not scale with full backlog"
 assert "GPU_UPLOADS_PER_ARENA_TURN" in dispatcher, "six-lane upload fairness must be retained"
 assert "this.gpuUploadArenaCursor" in dispatcher, "rotating upload-lane start must be retained"
 assert "WorkerResultInstallPolicy" in dispatcher, "bounded priority result installation policy missing"
@@ -2317,6 +2494,9 @@ assert "indexWriter(" not in mesh_data and "writeIndices(" not in mesh_data, "le
 assert "MeshData[] meshes = new MeshData[LAYERS.length]" not in mesh_result_codec, "temporary mesh array remains in result encoding"
 assert "ByteBuffer[] vertexBuffers = new ByteBuffer[LAYERS.length]" not in mesh_result_codec, "temporary vertex view array remains in result encoding"
 assert "mesh.vertexBufferSlice().size()" in mesh_result_codec, "result sizing must use the existing vertex result length"
+assert "ByteBuffer view = ByteBuffer.wrap(src, off, len).order(ByteOrder.nativeOrder());" in mesh_result_codec, "external mesh view must use the array range directly"
+assert "ByteBuffer.wrap(src, off, len).slice()" not in mesh_result_codec, "redundant intermediate mesh ByteBuffer slice remains"
+assert "this.externalBuffer = externalBuffer.slice().order(externalBuffer.order());" in byte_buffer_builder, "Result must retain exactly one bounded slice of external mesh bytes"
 assert "putBuffer(out, pos, mesh.vertexBuffer())" in mesh_result_codec, "result encoding must create the vertex view only in the write pass"
 assert "int[] tintCounts = new int[SectionSnapshot.TINT_RESOLVER_COUNT]" not in mesh_job_codec, "per-job tint count scratch array remains"
 assert "int tintCount0 = 0;" in mesh_job_codec and "int tintCount3 = 0;" in mesh_job_codec, "four scalar tint counters must be present"
@@ -2471,13 +2651,24 @@ assert "public final class PackedLightNibbles" in (root / "game/src/main/java/ne
 assert "stagedAllocationOrder" in uber, "per-arena staged-upload round-robin queue missing"
 assert "enqueueStagedAllocation(key)" in uber, "deferred staged meshes must rotate to the queue tail"
 assert "entriesVisitedThisTurn" in uber, "staged-upload work must be bounded per turn"
-assert "budget.remainingBytes() < copyAlignment" in uber, "exhausted upload budget must stop scanning without rotating unserved keys"
-assert "budget.remainingAllocations() <= 0" in uber, "copy-count exhaustion must stop queue churn"
-assert "stagedAllocationDeferredOrder" in uber, "no-copy cleanup must continue after upload budget exhaustion"
-assert "this.stagedAllocationDeferredOrder.removeLast()" in uber, "deferred keys must be restored in stable FIFO order"
+assert "StagedUploadQueueWalkPolicy.maxEntriesToVisit(" in uber, "queue scanning must have a hard entry cap"
+assert "StagedUploadQueueWalkPolicy.shouldStopForBudget(" in uber, "budget exhaustion must yield immediately"
+assert "stagedAllocationCancellationOrder" in uber, "cancellations must use a dedicated maintenance lane"
+assert "if (this.skippedStagedAllocations.add(" in uber, "cancellation maintenance entries must be deduplicated by the skip set"
+assert "StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN" in uber, "cancellation cleanup must be bounded"
+assert "stagedAllocationDeferredOrder" not in uber, "unbounded deferred-key restoration must be removed"
+assert "this.requeueStagedAllocationAtFront(key);\n                  break;" in uber, "budget stop must preserve the blocked key at the queue head and yield"
 assert "catch (RuntimeException | Error failure)" in uber, "failed uploads must requeue their live staged records"
 assert "simulated staging-copy failure" in (root / "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text(), "upload exception recovery regression is missing"
 assert "cancelled entry behind blocked uploads is reclaimed without GPU budget" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "budget-free cancellation regression is missing"
+assert "cancellation turn " in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "large cancellation batches must be tested against actual UberGpuBuffer"
+assert "zero-byte queue scan turn " in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "actual UberGpuBuffer queue scans must be bounded even for no-copy mesh cleanup"
+release_free_start = uber.index("public boolean releaseCompletelyFreeHeaps()")
+release_free_end = uber.index("private static <T,", release_free_start)
+release_free_method = uber[release_free_start:release_free_end]
+assert "this.skippedStagedAllocations.clear();" in release_free_method
+assert "this.stagedAllocationCancellationOrder.clear();" in release_free_method, "idle arena cleanup must release matching cancellation tombstones"
+assert "fresh cancellations are not delayed behind old idle-arena tombstones" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "idle cancellation tombstones require an integration regression"
 print("V38 progressive upload, V38-B result fairness, and V38-C upload round-robin source guards PASS")
 '''
 write(guards_rel, guards)
@@ -2628,6 +2819,7 @@ print("V38 model-table coverage gate moved ahead of job serialization; inline fa
 print("V38-K translucent quad indices now use allocation-free primitive writers.")
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
+print("V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
 print("V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact carry-safe masked-wrap deltas.")
 print("V38-AF SectionSnapshotBuilder reuses the current packed cell key for block-entity candidate positions.")

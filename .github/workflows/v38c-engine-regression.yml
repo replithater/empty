@@ -99,6 +99,7 @@ jobs:
           python3 -m py_compile ci/apply_v38_progressive_uploads.py
           python3 ci/apply_v38_progressive_uploads.py 2>&1 | tee engine-results/v38-overlay.log
           grep -Fq "per-arena upload round-robin applied" engine-results/v38-overlay.log
+          grep -Fq "StagedUploadQueueWalkPolicyTest PASS maxScan=64 cancellationLaneCap=128 boundedBudgetStop=true" engine-results/v38-overlay.log
           grep -Fq "PackedLightNibblesTest PASS cells=5832 reusedBufferOverwrite=true" engine-results/v38-overlay.log
           grep -Fq "V38 packed-light nibble overwrite path applied" engine-results/v38-overlay.log
           grep -Fq "V38 snapshot scratch reset elimination applied" engine-results/v38-overlay.log
@@ -113,6 +114,8 @@ jobs:
           grep -Fq "V38-K translucent quad indices now use allocation-free primitive writers" engine-results/v38-overlay.log
           grep -Fq "V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate" engine-results/v38-overlay.log
           grep -Fq "V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays" engine-results/v38-overlay.log
+          grep -Fq "ExternalMeshByteViewTest PASS rangeSemantics=true sharedBacking=true singleSliceHandoff=true" engine-results/v38-overlay.log
+          grep -Fq "V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs" engine-results/v38-overlay.log
           grep -Fq "V38-N snapshot world X/Y coordinate additions hoisted to outer loops" engine-results/v38-overlay.log
           grep -Fq "V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation" engine-results/v38-overlay.log
           grep -Fq "VolumeCellBoundsTest PASS comparisons=205595 oldPredicateEquivalent=true" engine-results/v38-overlay.log
@@ -183,7 +186,7 @@ jobs:
                -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
                -o -name "TintMaskValueWriter.java" \
-               -o -name "TintResolverRowCache.java" \
+               -o -name "TintResolverRowCache.java" -o -name "StagedUploadQueueWalkPolicy.java" \
                -o -name "TintMaskValueReader.java" \
                -o -name "MeshResultCodec.java" \
                -o -name "MeshSortIndexWriter.java" \
