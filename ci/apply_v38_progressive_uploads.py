@@ -1053,7 +1053,7 @@ worker_region = replace_once(
 \t}""",
     "use cached world-coordinate bounds for the prechecked center fluid fast path",
 )
-# V38-AX: traverse the captured center palette with the exact X/Y/Z loop strides
+# V38-AY: traverse the captured center palette with the exact X/Y/Z loop strides
 # used by SectionCompiler (X is innermost) instead of rebuilding a 3D array index
 # from world coordinates for every one of the 4,096 center cells.
 center_palette_cursor_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/CenterPaletteCellCursor.java"
@@ -3017,7 +3017,7 @@ print("V38-K translucent quad indices now use allocation-free primitive writers.
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-AV WorkerRenderSectionRegion bypasses palette fluid lookups for the prechecked center section and preserves neighbor fallback.")
 print("V38-AW WorkerRenderSectionRegion checks cached world-coordinate center bounds before neighbor-cell indexing.")
-print("V38-AX SectionCompiler advances center-palette volume-cell offsets by precomputed X/Y/Z strides.")
+print("V38-AY SectionCompiler advances center-palette volume-cell offsets by precomputed X/Y/Z strides.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
