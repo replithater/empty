@@ -2,7 +2,6 @@
 """Apply the V38 progressive chunk-upload source and regression-test overlay."""
 
 from pathlib import Path
-import ast
 import re
 import subprocess
 import tempfile
@@ -2274,39 +2273,6 @@ be_lines[call_start:call_end + 1] = [
     f'{call_name}("{be_message}", {be_condition})'
 ]
 v34_guard = "\n".join(be_lines) + "\n"
-
-# V38-AS keeps the legacy V34 ownership assertion but changes how the candidate
-# array is produced: copy the active LongArrayList prefix into a leased array
-# that survives Scratch release. Rewrite only the assertion's boolean expression.
-v34_tree = ast.parse(v34_guard)
-candidate_checks = []
-for node in ast.walk(v34_tree):
-    if isinstance(node, ast.Tuple) and len(node.elts) >= 2:
-        first = node.elts[0]
-        if isinstance(first, ast.Constant) and isinstance(first.value, str) \
-                and "candidate positions copied before scratch release" in first.value:
-            candidate_checks.append(node)
-if len(candidate_checks) != 1:
-    raise SystemExit(
-        "expected one V34 candidate-position ownership assertion, found "
-        + str(len(candidate_checks))
-    )
-candidate_check = candidate_checks[0]
-candidate_check.elts[1] = ast.parse(
-    '("s.blockEntityPositions = scratch.blockEntityPositions.isEmpty()" in builder '
-    'and "scratch.blockEntityPositions.toLongArray()" in builder) '
-    'or ("BlockEntityPositionBufferPool.acquire(blockEntityPositionCount)" in builder '
-    'and "System.arraycopy(scratch.blockEntityPositions.elements(), 0, positions, 0, blockEntityPositionCount)" in builder '
-    'and "s.blockEntityPositions = positions;" in builder)',
-    mode="eval",
-).body
-guard_lines = v34_guard.splitlines(keepends=True)
-guard_start = candidate_check.lineno - 1
-guard_end = candidate_check.end_lineno
-prefix = guard_lines[guard_start][:candidate_check.col_offset]
-suffix = guard_lines[guard_end - 1][candidate_check.end_col_offset:]
-replacement = prefix + ast.unparse(candidate_check) + suffix
-v34_guard = "".join(guard_lines[:guard_start] + [replacement] + guard_lines[guard_end:])
 
 # V38-AE advances the packed Z field from one row base, with a static
 # BlockPos.asLong rebase only when the 26-bit Z field wraps. Preserve the V34
