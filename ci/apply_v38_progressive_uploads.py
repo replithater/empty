@@ -1603,13 +1603,13 @@ section_snapshot = replace_once(
 section_snapshot = replace_once(
     section_snapshot,
     "public int[] blockStatePalette;",
-    "public int[] blockStatePalette;\\n\\t/** Number of valid IDs in the reusable palette backing array. */\\n\\tpublic int blockStatePaletteCount;",
+    "public int[] blockStatePalette;\n\t/** Number of valid IDs in the reusable palette backing array. */\n\tpublic int blockStatePaletteCount;",
     "add active block-state palette prefix length",
 )
 section_snapshot = replace_once(
     section_snapshot,
     "public long[] blockEntityPositions;",
-    "public long[] blockEntityPositions;\\n\\t/** Valid prefix length for the pooled candidate-position buffer. */\\n\\tpublic int blockEntityPositionCount;",
+    "public long[] blockEntityPositions;\n\t/** Valid prefix length for the pooled candidate-position buffer. */\n\tpublic int blockEntityPositionCount;",
     "add active block-entity position count",
 )
 write(section_snapshot_rel, section_snapshot)
