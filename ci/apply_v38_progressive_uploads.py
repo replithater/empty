@@ -985,6 +985,76 @@ worker_region = replace_once(
 )
 write(worker_region_rel, worker_region)
 
+# V38-AV: the workerable center 16-cube passed sectionHasFluid() before snapshot
+# dispatch. Return the canonical empty fluid state directly for those 4,096 cells;
+# retain palette-backed lookup for all 1,736 neighbor-border cells.
+worker_fluid_policy_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerFluidLookupPolicy.java"
+worker_fluid_policy_source = (engine_source_dir / "WorkerFluidLookupPolicy.java").read_text()
+write(worker_fluid_policy_rel, worker_fluid_policy_source)
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_worker_fluid_lookup_policy.py")],
+    check=True,
+)
+worker_region = replace_once(
+    worker_region,
+    "\tprivate final BlockState air;",
+    "\tprivate final BlockState air;\n\tprivate final FluidState emptyFluidState;\n\tprivate int centerMinX;\n\tprivate int centerMinY;\n\tprivate int centerMinZ;\n\tprivate int centerMaxExclusiveX;\n\tprivate int centerMaxExclusiveY;\n\tprivate int centerMaxExclusiveZ;",
+    "retain the canonical empty fluid state and cached center world bounds",
+)
+worker_region = replace_once(
+    worker_region,
+    "\t\tthis.air = Blocks.AIR.defaultBlockState();",
+    "\t\tthis.air = Blocks.AIR.defaultBlockState();\n\t\tthis.emptyFluidState = this.air.getFluidState();",
+    "cache the air state's empty fluid state once",
+)
+worker_region = replace_once(
+    worker_region,
+    "\t\tthis.volOriginZ = (snap.sectionZ << 4) - 1;",
+    "\t\tthis.volOriginZ = (snap.sectionZ << 4) - 1;\n\t\tthis.centerMinX = this.volOriginX + 1;\n\t\tthis.centerMinY = this.volOriginY + 1;\n\t\tthis.centerMinZ = this.volOriginZ + 1;\n\t\tthis.centerMaxExclusiveX = this.centerMinX + SectionSnapshot.VOLUME_DIM - 2;\n\t\tthis.centerMaxExclusiveY = this.centerMinY + SectionSnapshot.VOLUME_DIM - 2;\n\t\tthis.centerMaxExclusiveZ = this.centerMinZ + SectionSnapshot.VOLUME_DIM - 2;",
+    "cache the center section world bounds when loading a snapshot",
+)
+worker_region = replace_once(
+    worker_region,
+    """\t\tthis.snap = null;
+\t\tthis.cardinal = null;
+\t\tthis.tintResolverRowCache.reset();""",
+    """\t\tthis.snap = null;
+\t\tthis.cardinal = null;
+\t\tthis.tintResolverRowCache.reset();
+\t\tthis.centerMaxExclusiveX = this.centerMinX;
+\t\tthis.centerMaxExclusiveY = this.centerMinY;
+\t\tthis.centerMaxExclusiveZ = this.centerMinZ;""",
+    "invalidate cached center bounds when releasing a worker snapshot",
+)
+worker_region = replace_once(
+    worker_region,
+    """\t@Override
+\tpublic FluidState getFluidState(final BlockPos pos) {
+\t\treturn getBlockState(pos).getFluidState();
+\t}""",
+    """\t@Override
+\tpublic FluidState getFluidState(final BlockPos pos) {
+\t\tint wx = pos.getX();
+\t\tint wy = pos.getY();
+\t\tint wz = pos.getZ();
+\t\tif (wx >= this.centerMinX && wx < this.centerMaxExclusiveX
+\t\t\t\t&& wy >= this.centerMinY && wy < this.centerMaxExclusiveY
+\t\t\t\t&& wz >= this.centerMinZ && wz < this.centerMaxExclusiveZ) {
+\t\t\treturn this.emptyFluidState;
+\t\t}
+\t\tint cell = volCell(wx, wy, wz);
+\t\tif (cell < 0) {
+\t\t\treturn this.emptyFluidState;
+\t\t}
+\t\tint paletteIndex = this.snap.blockStateIndices[cell];
+\t\tBlockState state = paletteIndex >= 0 && paletteIndex < this.activePaletteLength
+\t\t\t\t? this.paletteStates[paletteIndex] : this.air;
+\t\treturn state.getFluidState();
+\t}""",
+    "use cached world-coordinate bounds for the prechecked center fluid fast path",
+)
+write(worker_region_rel, worker_region)
+
 # Compile/run the exhaustive equivalence regression for the combined predicate.
 volume_bounds_test_rel = "tools/v37-gpu-upload-budget-tests/VolumeCellBoundsTest.java"
 volume_bounds_test = (engine_source_dir / "VolumeCellBoundsTest.java").read_text()
@@ -2425,6 +2495,7 @@ uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java"
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
 mesh_data = (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshData.java").read_text()
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
+worker_fluid_policy = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerFluidLookupPolicy.java").read_text()
 mesh_result_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshResultCodec.java").read_text()
 byte_buffer_builder = (root / "game/src/main/java/com/mojang/blaze3d/vertex/ByteBufferBuilder.java").read_text()
 mesh_job_codec = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/MeshJobCodec.java").read_text()
@@ -2490,6 +2561,23 @@ assert "BiomeColors.GRASS_COLOR_RESOLVER" in worker_region and "BiomeColors.WATE
 assert "final class TintResolverRowCache" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintResolverRowCache.java").read_text(), "worker resolver cache helper was not overlaid"
 assert "if (x < 0 || y < 0 || z < 0" not in worker_region, "separate worker volume negative checks remain"
 assert "if (rx < 0 || ry < 0 || rz < 0" not in worker_region, "separate worker tint negative checks remain"
+assert "this.centerMinX = this.volOriginX + 1;" in worker_region, "cached center world minimums must be initialized on load"
+assert "this.centerMaxExclusiveX = this.centerMinX + SectionSnapshot.VOLUME_DIM - 2;" in worker_region, "cached center world exclusive maximums must be initialized on load"
+assert "this.centerMaxExclusiveX = this.centerMinX;" in worker_region, "clear must invalidate the cached X center bound"
+assert "this.centerMaxExclusiveY = this.centerMinY;" in worker_region, "clear must invalidate the cached Y center bound"
+assert "this.centerMaxExclusiveZ = this.centerMinZ;" in worker_region, "clear must invalidate the cached Z center bound"
+assert "isPrecheckedFluidlessCenterPosition" in worker_fluid_policy, "world-coordinate fluid predicate helper was not overlaid"
+fluid_lookup_start = worker_region.index("public FluidState getFluidState(final BlockPos pos) {")
+fluid_lookup_end = worker_region.index("\n\t}", fluid_lookup_start)
+fluid_lookup_method = worker_region[fluid_lookup_start:fluid_lookup_end]
+assert "this.emptyFluidState" in fluid_lookup_method, "prechecked center and out-of-volume cells must return the canonical empty state"
+assert "this.paletteStates[paletteIndex]" in fluid_lookup_method, "neighbor border fluid lookup must retain palette-backed state lookup"
+assert "wx >= this.centerMinX && wx < this.centerMaxExclusiveX" in fluid_lookup_method, "center fast path must use cached world-coordinate X bounds"
+assert "wy >= this.centerMinY && wy < this.centerMaxExclusiveY" in fluid_lookup_method, "center fast path must use cached world-coordinate Y bounds"
+assert "wz >= this.centerMinZ && wz < this.centerMaxExclusiveZ" in fluid_lookup_method, "center fast path must use cached world-coordinate Z bounds"
+assert "volCell(wx, wy, wz)" in fluid_lookup_method, "all non-center lookups must retain the original captured-volume bounds helper"
+assert "WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterCell" not in fluid_lookup_method, "relative-coordinate fluid predicate still runs in the hot path"
+assert "getBlockState(pos)" not in fluid_lookup_method, "fluid lookup must not route neighbor cells through the general palette lookup"
 assert "indexWriter(" not in mesh_data and "writeIndices(" not in mesh_data, "legacy callback-based index writer remains"
 assert "MeshData[] meshes = new MeshData[LAYERS.length]" not in mesh_result_codec, "temporary mesh array remains in result encoding"
 assert "ByteBuffer[] vertexBuffers = new ByteBuffer[LAYERS.length]" not in mesh_result_codec, "temporary vertex view array remains in result encoding"
@@ -2818,6 +2906,8 @@ print("V38 incremental tint-cell coordinate cursor applied to sparse tint captur
 print("V38 model-table coverage gate moved ahead of job serialization; inline fallback skips worker blob allocation.")
 print("V38-K translucent quad indices now use allocation-free primitive writers.")
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
+print("V38-AV WorkerRenderSectionRegion bypasses palette fluid lookups for the prechecked center section and preserves neighbor fallback.")
+print("V38-AW WorkerRenderSectionRegion checks cached world-coordinate center bounds before neighbor-cell indexing.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
