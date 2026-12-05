@@ -23,6 +23,7 @@ on:
       - "engine/remove-job-codec-tint-count-array"
       - "engine/combine-worker-volume-bounds-checks"
       - "engine/idempotent-tint-mask-bit-writes"
+      - "engine/iterate-tint-mask-set-bits"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -98,6 +99,8 @@ jobs:
           grep -Fq "V38-P worker volume and tint lookups combine the negative coordinate checks" engine-results/v38-overlay.log
           grep -Fq "TintMaskIdempotenceTest PASS cells=5832 writes=71328 comparisons=192" engine-results/v38-overlay.log
           grep -Fq "V38-Q tint mask uses unconditional idempotent byte OR" engine-results/v38-overlay.log
+          grep -Fq "TintMaskValueWriterTest PASS cells=5832 patterns=5 sparseAndDense=true" engine-results/v38-overlay.log
+          grep -Fq "V38-R MeshJobCodec serializes tint values by set-bit iteration" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
@@ -132,6 +135,7 @@ jobs:
                -o -name "MeshJobCodec.java" \
                -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
+               -o -name "TintMaskValueWriter.java" \
                -o -name "MeshResultCodec.java" \
                -o -name "MeshSortIndexWriter.java" \
                -o -name "MeshWorkerRuntime.java" -o -name "WorkerRenderSectionRegion.java" \
