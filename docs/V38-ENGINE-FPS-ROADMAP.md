@@ -188,3 +188,13 @@ Then prioritize the highest measured inclusive CPU cost. Candidate areas: repeat
 ---
 
 **Reporting rule:** future status updates must distinguish source tests, full engine replay, gameplay QA, paired benchmark completeness, measured deltas, and physical-device validation. A green source pipeline is not an FPS result.
+
+
+## 8. Live execution update — 2026-12-05 16:31 UTC
+
+- **PR #52 latest head:** a92dff8018a2899e195e79ed57a6ebf6100dbab7. V38 engine run #148 passed and fast QA run #180 passed. Qualification run #79 is replaying the paired V37/V38 standalone build; gameplay and A/B steps have not yet run.
+- **PR #51 qualification run #56:** both standalone HTML builds and local serving passed. The gameplay suite failed; the eight-chunk paired A/B step continued and had not produced its summary when checked. This remains a release gate.
+- **PR #54 / V38-AT compact tint rows:** first full overlay run #153 caught a test-fixture error in the explicit multi-byte order assertion (the test compared against the rank ordinal instead of the value assigned to the cell). The fixture was corrected. The next fast run #186 passed all 28 steps, including TintMaskValueRowTest and resolver row-view lifecycle coverage. Full V38 run #154 passed overlay application and isolated helper tests, then entered V31–V37 replay. Paired qualification run #85 is queued.
+- **PR #53:** roadmap documentation is open as a separate draft on main.
+
+No complete, clean 12-pair benchmark report has yet been accepted as evidence. Do not quote a V38 FPS gain or merge any of these drafts on source-regression results alone.
