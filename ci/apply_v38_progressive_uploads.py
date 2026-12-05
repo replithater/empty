@@ -1017,13 +1017,7 @@ snapshot_builder = replace_once(
     "",
     "remove per-cell water test after fluidless-section gate",
 )
-snapshot_builder = snapshot_builder.replace("import net.minecraft.world.level.material.Fluids;\\n", "")
-snapshot_builder = replace_once(
-    snapshot_builder,
-    "Arrays.fill(this.skyLight, (byte) 0);",
-    "Arrays.fill(this.skyLight, (byte) 0);",
-    "retain light initialization while removing redundant fluid scan",
-)
+snapshot_builder = snapshot_builder.replace("import net.minecraft.world.level.material.Fluids;\n", "")
 snapshot_builder = replace_once(
     snapshot_builder,
     "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];",
