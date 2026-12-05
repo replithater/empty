@@ -28,6 +28,11 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Check synchronous inventory slot lookup helpers
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v37_gameplay_slot_helpers.py
+          python3 ci/test_v37_gameplay_slot_helpers.py
       - name: Check JavaScript syntax
         run: |
           set -euo pipefail
