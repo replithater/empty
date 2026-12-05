@@ -14,7 +14,7 @@ checks = {
     ),
     "cache key is pinned to handoff and baseline preparation scripts": (
         "handoff-73881a17354e4553" in WORKFLOW
-        and "hashFiles('.github/workflows/patch-v37-inline-epk.py', 'ci/prepare_v37_audio.py')" in WORKFLOW
+        and "hashFiles('.github/workflows/patch-v37-inline-epk.py', 'ci/prepare_v37_audio.py', 'ci/apply_v38_gameplay_probe.py', 'ci/patches/v37-fix-mesh-worker-block-model-lighter-import.patch', 'ci/patches/v37-add-audio-epk-tasks.patch')" in WORKFLOW
     ),
     "cache restore runs before the paired build": (
         WORKFLOW.index("Restore immutable V37 baseline standalone HTML")
