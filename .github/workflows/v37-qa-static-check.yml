@@ -65,6 +65,12 @@ jobs:
           python3 -m py_compile ci/test_v38_block_state_id_run_cache.py
           python3 ci/test_v38_block_state_id_run_cache.py
 
+      - name: Compile and run V38 incremental packed light-position key regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_packed_block_pos_z_cursor.py
+          python3 ci/test_v38_packed_block_pos_z_cursor.py
+
       - name: Compile and run V38 incremental tint-cell coordinate regression
         run: |
           set -euo pipefail
@@ -140,6 +146,10 @@ jobs:
           grep -Fq "cachedBlockEntityChecks" ci/engine/BlockStateIdRunCacheTest.java
           grep -Fq "cachedTintSourceLookups" ci/engine/BlockStateIdRunCacheTest.java
           grep -Fq "centerMetadataRuns" ci/engine/BlockStateIdRunCacheTest.java
+          grep -Fq "PackedBlockPosZCursorTest PASS" ci/engine/PackedBlockPosZCursorTest.java
+          grep -Fq "PACKED_HORIZONTAL_LENGTH = 26" ci/engine/PackedBlockPosZCursorTest.java
+          grep -Fq "Z_STEP = 1L << PACKED_Y_LENGTH" ci/engine/PackedBlockPosZCursorTest.java
+          grep -Fq "scratch.blockEntityPositions.add(blockNode)" ci/apply_v38_progressive_uploads.py
           grep -Fq "lastCenterMetadataResolved" ci/apply_v38_progressive_uploads.py
           grep -Fq "lastCenterStateHasBlockEntity = state.hasBlockEntity()" ci/apply_v38_progressive_uploads.py
           grep -Fq "lastCenterTintSources = blockColors.getTintSources(state)" ci/apply_v38_progressive_uploads.py

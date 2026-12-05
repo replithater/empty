@@ -1546,6 +1546,66 @@ snapshot_builder = replace_once(
     "hoist world X and Y coordinates to their invariant loop levels",
 )
 
+# V38-AE: BlockPos stores Z in a contiguous PACKED_HORIZONTAL_LENGTH-bit field
+# beginning at PACKED_Y_LENGTH. Advance that field by one per cell, and rebuild
+# the key only when the masked Z field wraps so carry never leaks into X.
+block_pos = read("game/src/main/java/net/minecraft/core/BlockPos.java")
+for required in (
+    "public static final int PACKED_HORIZONTAL_LENGTH = 1 + Mth.log2(Mth.smallestEncompassingPowerOfTwo(30000000));",
+    "public static final int PACKED_Y_LENGTH = 64 - 2 * PACKED_HORIZONTAL_LENGTH;",
+    "private static final int Z_OFFSET = PACKED_Y_LENGTH;",
+    "private static final int X_OFFSET = PACKED_Y_LENGTH + PACKED_HORIZONTAL_LENGTH;",
+    "node |= (x & PACKED_X_MASK) << X_OFFSET;",
+    "node |= (y & PACKED_Y_MASK) << 0;",
+    "return node | (z & PACKED_Z_MASK) << Z_OFFSET;",
+):
+    if required not in block_pos:
+        raise SystemExit("BlockPos.asLong packed-coordinate layout changed; refusing incremental Z-key transform")
+
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "\t\tint cell = 0;\n\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {",
+    "\t\tfinal long packedBlockPosZMask = (1L << BlockPos.PACKED_HORIZONTAL_LENGTH) - 1L;\n"
+    "\t\tfinal long packedBlockPosZStep = 1L << BlockPos.PACKED_Y_LENGTH;\n"
+    "\t\tint cell = 0;\n\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {",
+    "prepare packed Z field mask and increment once per snapshot",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "\t\t\t\tint blockY = volOriginY + y;\n\t\t\t\tfor (int z = 0; z < SectionSnapshot.VOLUME_DIM; ++z, ++cell) {",
+    "\t\t\t\tint blockY = volOriginY + y;\n"
+    "\t\t\t\tlong blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);\n"
+    "\t\t\t\tfor (int z = 0; z < SectionSnapshot.VOLUME_DIM; ++z, ++cell) {",
+    "build one packed light key for each X/Y row",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "\t\t\t\t\tlong blockNode = BlockPos.asLong(blockX, blockY, blockZ);\n",
+    "",
+    "remove per-cell BlockPos packing",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "\t\t\t\t\tPackedLightNibbles.write(blockLight, skyLight, cell, bl, sl);",
+    "\t\t\t\t\tPackedLightNibbles.write(blockLight, skyLight, cell, bl, sl);\n"
+    "\t\t\t\t\tif (z + 1 < SectionSnapshot.VOLUME_DIM) {\n"
+    "\t\t\t\t\t\tint nextBlockZ = blockZ + 1;\n"
+    "\t\t\t\t\t\tif ((((long)nextBlockZ) & packedBlockPosZMask) == 0L) {\n"
+    "\t\t\t\t\t\t\tblockNode = BlockPos.asLong(blockX, blockY, nextBlockZ);\n"
+    "\t\t\t\t\t\t} else {\n"
+    "\t\t\t\t\t\t\tblockNode += packedBlockPosZStep;\n"
+    "\t\t\t\t\t\t}\n"
+    "\t\t\t\t\t}",
+    "advance packed BlockPos Z field and rebase on mask wrap",
+)
+
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "scratch.blockEntityPositions.add(BlockPos.asLong(blockX, blockY, blockZ));",
+    "scratch.blockEntityPositions.add(blockNode);",
+    "reuse current packed light key for block-entity candidate position",
+)
+
 # V38-Q: setting an already-set tint mask bit is idempotent. Avoid a separate
 # read/branch before the byte OR in the active per-cell snapshot tint loop.
 snapshot_builder = replace_once(
@@ -1574,6 +1634,18 @@ with tempfile.TemporaryDirectory(prefix="tint-mask-idempotence-") as temp_dir:
     )
 
 write(snapshot_builder_rel, snapshot_builder)
+
+# Compile/run the exact packed BlockPos Z-cursor equivalence and wrap regression.
+packed_block_pos_test_rel = "tools/v37-gpu-upload-budget-tests/PackedBlockPosZCursorTest.java"
+packed_block_pos_test = (engine_source_dir / "PackedBlockPosZCursorTest.java").read_text()
+write(packed_block_pos_test_rel, packed_block_pos_test)
+with tempfile.TemporaryDirectory(prefix="packed-block-pos-z-cursor-") as temp_dir:
+    packed_block_pos_test_path = ROOT / packed_block_pos_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(packed_block_pos_test_path)],
+        check=True,
+    )
+    subprocess.run(["java", "-cp", temp_dir, "PackedBlockPosZCursorTest"], check=True)
 
 # V38-AA changes the snapshot center predicate from a direct isAir() call to
 # the cached identity-run flag. Keep the older V34 source guard compatible
@@ -1632,6 +1704,46 @@ be_lines[call_start:call_end + 1] = [
     f'{call_name}("{be_message}", {be_condition})'
 ]
 v34_guard = "\n".join(be_lines) + "\n"
+
+# V38-AE advances the packed Z field from one row base, with a static
+# BlockPos.asLong rebase only when the 26-bit Z field wraps. Preserve the V34
+# guarantee that primitive packed coordinates are used without constructing
+# one BlockPos object per sampled cell.
+packed_message = "packed coordinates avoid BlockPos object creation"
+packed_lines = v34_guard.splitlines()
+packed_message_lines = [i for i, line in enumerate(packed_lines) if packed_message in line]
+if len(packed_message_lines) != 1:
+    raise SystemExit(
+        f"expected one V34 packed-coordinate source assertion, found {len(packed_message_lines)}"
+    )
+packed_message_line = packed_message_lines[0]
+packed_call_start = -1
+packed_call_name = None
+for i in range(packed_message_line, max(-1, packed_message_line - 5), -1):
+    match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", packed_lines[i])
+    if match:
+        packed_call_start = i
+        packed_call_name = match.group(1)
+        break
+if packed_call_start < 0 or packed_call_name is None:
+    raise SystemExit("could not identify V34 packed-coordinate source-guard assertion helper")
+packed_call_end = packed_message_line
+while packed_call_end < len(packed_lines) - 1 and ")" not in packed_lines[packed_call_end]:
+    packed_call_end += 1
+packed_condition = (
+    '("BlockPos.asLong(blockX, blockY, blockZ)" in builder or '
+    '("long blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);" in builder '
+    'and "blockNode += packedBlockPosZStep;" in builder '
+    'and "BlockPos.asLong(blockX, blockY, nextBlockZ)" in builder '
+    'and "blockLightReader.getLightValue(blockNode)" in builder '
+    'and "skyLightReader.getLightValue(blockNode)" in builder)) '
+    'and "new BlockPos(blockX, blockY, blockZ)" not in builder'
+)
+packed_lines[packed_call_start:packed_call_end + 1] = [
+    f'{ " " * (len(packed_lines[packed_call_start]) - len(packed_lines[packed_call_start].lstrip())) }'
+    f'{packed_call_name}("{packed_message}", {packed_condition})'
+]
+v34_guard = "\n".join(packed_lines) + "\n"
 write(v34_guard_rel, v34_guard)
 
 # Compile/run block-state identity-run palette ID cache test.
@@ -2150,6 +2262,7 @@ assert coverage_check < job_encode, "table coverage must be established before a
 assert "jobBytes = MeshJobCodec.encode(snapshot);" not in dispatcher, "unconditional snapshot serialization remains on inline fallback path"
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
+
 assert "mask[byteIndex] |= (byte) bit;" in snapshot_builder, "tint mask must use idempotent unconditional bit OR"
 assert "if ((mask[byteIndex] & bit) == 0)" not in snapshot_builder, "redundant tint mask bit test remains"
 x_loop = snapshot_builder.index("for (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x)")
@@ -2190,6 +2303,21 @@ assert "lastPaletteStateIsAir = state.isAir();" in snapshot_builder, "air state 
 snapshot_scan_start = snapshot_builder.index("int cell = 0;")
 snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.toIntArray();", snapshot_scan_start)
 snapshot_scan = snapshot_builder[snapshot_scan_start:snapshot_scan_end]
+block_pos = (root / "game/src/main/java/net/minecraft/core/BlockPos.java").read_text()
+assert "public static final int PACKED_HORIZONTAL_LENGTH = 1 + Mth.log2(Mth.smallestEncompassingPowerOfTwo(30000000));" in block_pos, "BlockPos horizontal packed width changed"
+assert "public static final int PACKED_Y_LENGTH = 64 - 2 * PACKED_HORIZONTAL_LENGTH;" in block_pos, "BlockPos Y packed width changed"
+assert "private static final int Z_OFFSET = PACKED_Y_LENGTH;" in block_pos, "BlockPos Z offset must follow Y field"
+assert "private static final int X_OFFSET = PACKED_Y_LENGTH + PACKED_HORIZONTAL_LENGTH;" in block_pos, "BlockPos X offset must follow Z field"
+assert "return node | (z & PACKED_Z_MASK) << Z_OFFSET;" in block_pos, "BlockPos Z field packing implementation changed"
+assert "final long packedBlockPosZMask = (1L << BlockPos.PACKED_HORIZONTAL_LENGTH) - 1L;" in snapshot_builder, "snapshot builder must use exact BlockPos Z mask"
+assert "final long packedBlockPosZStep = 1L << BlockPos.PACKED_Y_LENGTH;" in snapshot_builder, "snapshot builder must step by the exact BlockPos Z offset"
+assert "long blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);" in snapshot_scan, "light key must be initialized once per X/Y row"
+assert "blockNode += packedBlockPosZStep;" in snapshot_scan, "normal Z steps must increment the packed key"
+assert "BlockPos.asLong(blockX, blockY, nextBlockZ)" in snapshot_scan, "wrapped Z field must rebase without carrying into X"
+assert "long blockNode = BlockPos.asLong(blockX, blockY, blockZ);" not in snapshot_scan, "per-cell BlockPos.asLong call remains"
+assert "blockLightReader.getLightValue(blockNode)" in snapshot_scan and "skyLightReader.getLightValue(blockNode)" in snapshot_scan, "both light layers must share the same incremental key"
+assert "scratch.blockEntityPositions.add(blockNode);" in snapshot_scan, "block-entity positions must reuse the current packed cell key"
+assert "scratch.blockEntityPositions.add(BlockPos.asLong(blockX, blockY, blockZ));" not in snapshot_scan, "duplicate block-entity position packing remains"
 assert "lastPaletteIndex = paletteMap.get(paletteId);" in snapshot_scan, "palette map lookup must occur on state identity changes"
 assert snapshot_scan.count("lastPaletteIndex = paletteMap.get(paletteId);") == 1, "palette index lookup must have one identity-run cache site"
 assert "indices[cell] = lastPaletteIndex;" in snapshot_scan, "snapshot cell must use the cached palette index"
@@ -2255,6 +2383,8 @@ print("V38-K translucent quad indices now use allocation-free primitive writers.
 print("V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate.")
 print("V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays.")
 print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
+print("V38-AE SectionSnapshotBuilder advances packed light-position Z keys per X/Y row with exact masked-wrap rebasing.")
+print("V38-AF SectionSnapshotBuilder reuses the current packed cell key for block-entity candidate positions.")
 print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
