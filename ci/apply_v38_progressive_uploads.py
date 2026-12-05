@@ -1404,14 +1404,16 @@ assert "workerResultInstallPolicy.pollError()" in dispatcher, "over-budget error
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
 worker_region = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/WorkerRenderSectionRegion.java").read_text()
-center_lookup = re.search(r"public int getCenterPaletteIndex\\(final int wx, final int wy, final int wz\\) \\{(.*?)\\n\\t\\}", worker_region, re.S)
-assert center_lookup is not None, "center palette lookup method is missing"
-assert "int x = wx - this.volOriginX;" in center_lookup.group(1), "center lookup must reuse cached X origin"
-assert "int y = wy - this.volOriginY;" in center_lookup.group(1), "center lookup must reuse cached Y origin"
-assert "int z = wz - this.volOriginZ;" in center_lookup.group(1), "center lookup must reuse cached Z origin"
-assert "this.snap.sectionX << 4" not in center_lookup.group(1), "center lookup must not recompute section X shift"
-assert "this.snap.sectionY << 4" not in center_lookup.group(1), "center lookup must not recompute section Y shift"
-assert "this.snap.sectionZ << 4" not in center_lookup.group(1), "center lookup must not recompute section Z shift"
+center_lookup_start = worker_region.index("public int getCenterPaletteIndex(")
+center_lookup_end = worker_region.index("\n\tpublic int getPaletteIndex(", center_lookup_start)
+center_lookup = worker_region[center_lookup_start:center_lookup_end]
+assert center_lookup, "center palette lookup method is missing"
+assert "int x = wx - this.volOriginX;" in center_lookup, "center lookup must reuse cached X origin"
+assert "int y = wy - this.volOriginY;" in center_lookup, "center lookup must reuse cached Y origin"
+assert "int z = wz - this.volOriginZ;" in center_lookup, "center lookup must reuse cached Z origin"
+assert "this.snap.sectionX << 4" not in center_lookup, "center lookup must not recompute section X shift"
+assert "this.snap.sectionY << 4" not in center_lookup, "center lookup must not recompute section Y shift"
+assert "this.snap.sectionZ << 4" not in center_lookup, "center lookup must not recompute section Z shift"
 assert "this.volOriginX = (snap.sectionX << 4) - 1;" in worker_region, "cached X origin must be initialized in load"
 assert "this.volOriginY = (snap.sectionY << 4) - 1;" in worker_region, "cached Y origin must be initialized in load"
 assert "this.volOriginZ = (snap.sectionZ << 4) - 1;" in worker_region, "cached Z origin must be initialized in load"
