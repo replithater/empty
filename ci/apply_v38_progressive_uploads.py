@@ -1091,20 +1091,20 @@ section_compiler_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/S
 section_compiler = read(section_compiler_rel)
 section_compiler = replace_once(
     section_compiler,
-    "import net.lax1dude.eaglercraft.v1_8.mesh.WorkerRenderSectionRegion;\\n",
-    "import net.lax1dude.eaglercraft.v1_8.mesh.WorkerRenderSectionRegion;\\nimport net.lax1dude.eaglercraft.v1_8.mesh.CenterPaletteCellCursor;\\n",
+    "import net.lax1dude.eaglercraft.v1_8.mesh.WorkerRenderSectionRegion;\n",
+    "import net.lax1dude.eaglercraft.v1_8.mesh.WorkerRenderSectionRegion;\nimport net.lax1dude.eaglercraft.v1_8.mesh.CenterPaletteCellCursor;\n",
     "import center palette cell cursor",
 )
 section_compiler = replace_once(
     section_compiler,
     "      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {",
-    "      int workerPaletteCellBase = CenterPaletteCellCursor.FIRST_CENTER_CELL_INDEX;\\n      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ, workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE) {\\n         int workerPaletteCellRowBase = workerPaletteCellBase;",
+    "      int workerPaletteCellBase = CenterPaletteCellCursor.FIRST_CENTER_CELL_INDEX;\n      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ, workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE) {\n         int workerPaletteCellRowBase = workerPaletteCellBase;",
     "initialize and advance the worker palette Z cell cursor",
 )
 section_compiler = replace_once(
     section_compiler,
     "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY) {",
-    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY, workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE) {\\n            int workerPaletteCell = workerPaletteCellRowBase;",
+    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY, workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE) {\n            int workerPaletteCell = workerPaletteCellRowBase;",
     "initialize and advance the worker palette Y row cursor",
 )
 section_compiler = replace_once(
