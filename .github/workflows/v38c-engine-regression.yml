@@ -89,12 +89,12 @@ jobs:
           set -euo pipefail
           PROJECT="$GITHUB_WORKSPACE/handoff/V37-26.2-Handoff-20261202/SOURCE/project"
           mkdir -p engine-results/source
-          find "$PROJECT/game/src/main/java" -type f \\
-            \\( -name "StagingBuffer.java" -o -name "UberGpuBuffer.java" \\
-               -o -name "SectionRenderDispatcher.java" -o -name "ChunkRenderDispatcher.java" \\
-               -o -name "ByteBufferBuilder.java" -o -name "BufferBuilder.java" \\
-               -o -name "MeshData.java" -o -iname "*worker*result*.java" \\) \\
-            -print -exec cp --parents {} engine-results/source/ \\;
+          find "$PROJECT/game/src/main/java" -type f \
+            \( -name "StagingBuffer.java" -o -name "UberGpuBuffer.java" \
+               -o -name "SectionRenderDispatcher.java" -o -name "ChunkRenderDispatcher.java" \
+               -o -name "ByteBufferBuilder.java" -o -name "BufferBuilder.java" \
+               -o -name "MeshData.java" -o -iname "*worker*result*.java" \) \
+            -print -exec cp --parents {} engine-results/source/ \;
 
       - name: Upload engine regression evidence
         if: always()
