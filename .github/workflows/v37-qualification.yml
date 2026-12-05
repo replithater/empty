@@ -202,6 +202,15 @@ jobs:
           python3 ci/test_summarize_v38_paired_benchmark.py
           echo "Gameplay, FPS harness, and paired-summary checks passed."
 
+      - name: Restore immutable V37 baseline standalone HTML
+        id: restore-v37-baseline
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37-baseline.html
+            handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v37-baseline.html.sha256
+          key: v37-baseline-html-${{ runner.os }}-jdk25-${{ hashFiles('.github/workflows/patch-v37-inline-epk.py', 'ci/prepare_v37_audio.py') }}-handoff-73881a17354e4553
+
       - name: Build paired V37 baseline and V38 optimized standalone HTML
         shell: bash
         run: |
