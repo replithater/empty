@@ -42,6 +42,15 @@ jobs:
           grep -Fq "import { chromium } from 'playwright';" ci/v37-gameplay-inventory.mjs
           grep -Fq "import { chromium } from 'playwright';" ci/v37-fps-eight-chunk-ab.mjs
 
+      - name: Validate CI Gradle Maven Central mirror routing
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_gradle_maven_mirror.py
+          python3 ci/test_gradle_maven_mirror.py
+          grep -Fq "repositories.addFirst(mirror)" ci/gradle/maven-central-mirror.init.gradle
+          grep -Fq "gradle.beforeSettings" ci/gradle/maven-central-mirror.init.gradle
+          grep -Fq "gradle.afterProject" ci/gradle/maven-central-mirror.init.gradle
+
       - name: Guard synchronous gameplay inventory slot probes
         run: |
           set -euo pipefail
