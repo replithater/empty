@@ -334,3 +334,15 @@ The helper's deterministic differential test compares 250,000 operations against
 - Qualification runs #122 and #123 are still in standalone paired-build steps; #125 remains queued. These do not yet provide a complete 12-pair report.
 - No physical-GPU validation has been performed. Hosted headless Chromium measurements are only same-runner relative data.
 
+
+
+### V38-AX verification update — 2026-12-05, 19:20 UTC
+
+The current PR #64 head is commit 7efc9b0399d208e61edf073a150151c8f94cd237.
+
+- **Fast QA #241 / run 47558821842:** passed.
+- **Full V38 engine #204 / run 47558821854:** passed. This includes the V38 overlay, all V31–V37 source regression suites, V37 GPU upload allocator integration, source guards, renderer/worker source snapshot, and evidence artifact upload. Artifact: v38c-engine-regression-204-1 (artifact ID 15949291354).
+- **Paired V37/V38 qualification #140 / run 47558821821:** pending. No gameplay-qualified, complete 12-pair comparison is available yet.
+- **Performance result:** pending. The unified cache remains experimental until the paired benchmark establishes whether its primitive-table lookup cost improves or regresses frame time and worker CPU.
+
+The V37 source guard initially failed because it searched for one concatenated print string in Java source. That guard now checks the operation count, two independent FIFO reference maps, and the collision/tombstone/reset coverage independently. The complete V31–V37 replay has subsequently passed.
