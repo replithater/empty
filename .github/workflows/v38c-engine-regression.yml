@@ -91,7 +91,7 @@ jobs:
           grep -Fq "V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate" engine-results/v38-overlay.log
           grep -Fq "V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays" engine-results/v38-overlay.log
           grep -Fq "V38-N snapshot world X/Y coordinate additions hoisted to outer loops" engine-results/v38-overlay.log
-          grep -Fq "V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed" engine-results/v38-overlay.log
+          grep -Fq "V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
