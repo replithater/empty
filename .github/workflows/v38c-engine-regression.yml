@@ -19,6 +19,7 @@ on:
       - "engine/paired-benchmark-summary-pr43"
       - "engine/incremental-tint-mask-counts"
       - "engine/reuse-sparse-tint-row-capacity"
+      - "engine/reuse-snapshot-palette-storage-v2"
       - "engine/cache-repeated-tint-state"
       - "engine/incremental-tint-cell-coordinates"
       - "engine/avoid-encoding-inline-fallback-jobs"
@@ -126,6 +127,8 @@ jobs:
           grep -Fq "V38-AQ SectionSnapshotBuilder reuses grow-only sparse tint row buffers across the bounded scratch pool" engine-results/v38-overlay.log
           grep -Fq "PalettePrefixTest PASS cases=10 activePrefixExact=true staleTailExcluded=true invalidCountsRejected=true" engine-results/v38-overlay.log
           grep -Fq "V38-AR SectionSnapshotBuilder reuses its palette backing array and sends only the active ID prefix" engine-results/v38-overlay.log
+          grep -Fq "BlockEntityPositionBufferPoolTest PASS reuse=true growth=true activePrefix=true boundedEntries=true" engine-results/v38-overlay.log
+          grep -Fq "V38-AS SectionSnapshotBuilder and CompileTask recycle bounded block-entity candidate buffers across async worker completion" engine-results/v38-overlay.log
           grep -Fq "TintMaskValueWriterTest PASS cells=5832 patterns=6 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
           grep -Fq "BufferBuilderVertexBoundaryTest PASS cases=24" engine-results/v38-overlay.log
           grep -Fq "V38-AJ BufferBuilder skips completed non-line endLastVertex no-ops while preserving incomplete validation and line duplication" engine-results/v38-overlay.log
@@ -191,6 +194,7 @@ jobs:
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
                -o -name "TintMaskCounter.java" \
                -o -name "SparseTintRowBuffer.java" \
+               -o -name "BlockEntityPositionBufferPool.java" \
                -o -name "TintMaskValueWriter.java" \
                -o -name "TintResolverRowCache.java" \
                -o -name "TintMaskValueReader.java" \
