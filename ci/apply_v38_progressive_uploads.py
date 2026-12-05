@@ -943,6 +943,17 @@ worker_region = replace_once(
 )
 write(worker_region_rel, worker_region)
 
+# Keep the inherited V37 GPU source guard aligned with the compact decoded row view.
+legacy_gpu_source_guards_rel = "tools/v37-gpu-upload-budget-tests/source-guards.py"
+legacy_gpu_source_guards = read(legacy_gpu_source_guards_rel)
+legacy_gpu_source_guards = replace_once(
+    legacy_gpu_source_guards,
+    'assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS)" in worker_region, "worker tint lookup must use cached resolver rows"',
+    'assert "this.tintResolverRowCache.lookup(resolver, TINT_RESOLVERS, this.tintValueRows)" in worker_region and "this.tintResolverRowCache.lastValues.get(cell)" in worker_region, "worker tint lookup must use cached compact row views"',
+    "update legacy V37 GPU source guard for compact tint-row lookup",
+)
+write(legacy_gpu_source_guards_rel, legacy_gpu_source_guards)
+
 # Compile/run resolver row identity, unknown resolver, and lifecycle reset checks.
 subprocess.run(
     ["python3", str(Path(__file__).resolve().parent / "test_v38_tint_resolver_row_cache.py")],
