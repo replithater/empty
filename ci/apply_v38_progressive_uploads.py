@@ -1506,6 +1506,12 @@ assert "List<BlockTintSource> sources = blockColors.getTintSources(state);" not 
 assert "scratch.tintSourceMetadata.update(lastTintSources, state, TINT_RESOLVERS);" in snapshot_builder, "resolver rows and offsets must refresh on state identity changes"
 assert "int row = scratch.tintSourceMetadata.resolverRow(i);" in snapshot_builder, "per-cell resolver row must use cached metadata"
 assert "int tintY = y + scratch.tintSourceMetadata.yOffset(i);" in snapshot_builder, "per-cell Y offset must use cached metadata"
+assert "final TintCellCursor tintCellCursor = new TintCellCursor();" in snapshot_builder, "pooled scratch must retain one tint coordinate cursor"
+assert "scratch.tintCellCursor" in snapshot_builder, "all sparse tint rows must share the pooled cursor"
+assert "cursor.advanceTo(tc);" in snapshot_builder, "sparse tint capture must advance coordinates incrementally"
+assert "tc % SectionSnapshot.TINT_DIM" not in snapshot_builder, "per-cell Z modulo decode remains in sparse tint capture"
+assert "tc / SectionSnapshot.TINT_DIM" not in snapshot_builder, "per-cell Y division decode remains in sparse tint capture"
+assert "TintCellCursor.java" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintCellCursor.java").read_text(), "incremental tint cursor helper was not overlaid"
 assert "resolverRow(source.biomeColorResolver())" not in snapshot_builder, "per-cell resolver identity scan remains"
 assert "source.biomeColorYOffset(state)" not in snapshot_builder, "per-cell tint offset lookup remains"
 assert "private static int resolverRow(" not in snapshot_builder, "obsolete builder-local resolver scan remains"
@@ -1529,3 +1535,4 @@ print("V38 packed-light nibble overwrite path applied; redundant scratch clears 
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")
 print("V38 per-state tint metadata cache applied; resolver rows and offsets are precomputed on state changes.")
 print("V38-H consecutive block-state tint-source cache applied.")
+print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
