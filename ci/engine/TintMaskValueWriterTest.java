@@ -119,6 +119,27 @@ public final class TintMaskValueWriterTest {
       set(partial, PARTIAL_CELLS + 1);
       compare(partial, PARTIAL_CELLS, 5);
 
+      byte[] activePrefixMask = new byte[MASK_BYTES];
+      set(activePrefixMask, 2);
+      set(activePrefixMask, 17);
+      set(activePrefixMask, 19);
+      int[] capacityRow = {101, 202, 303, 0x7F7F7F7F, 0x6E6E6E6E};
+      ByteBuffer activeOut = ByteBuffer.allocate(3 * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+      TintMaskValueWriter.writePresentValues(activeOut, activePrefixMask, capacityRow, 3, true, CELLS);
+      activeOut.flip();
+      check(activeOut.getInt() == 101 && activeOut.getInt() == 202 && activeOut.getInt() == 303,
+         "capacity-backed sparse rows must serialize only their active prefix");
+      check(!activeOut.hasRemaining(), "stale capacity tail must not be serialized");
+
+      boolean activeMismatchRejected = false;
+      try {
+         TintMaskValueWriter.writePresentValues(ByteBuffer.allocate(2 * Integer.BYTES),
+            activePrefixMask, capacityRow, 2, true, CELLS);
+      } catch (IllegalArgumentException expected) {
+         activeMismatchRejected = true;
+      }
+      check(activeMismatchRejected, "active prefix count must match mask population");
+
       System.out.println("TintMaskValueWriterTest PASS cells=" + CELLS
          + " patterns=6 sparseAndDense=true partialTail=true fusedCountValidation=true");
    }
