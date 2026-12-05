@@ -16,6 +16,7 @@ on:
       - "engine/cache-repeated-tint-state"
       - "engine/incremental-tint-cell-coordinates"
       - "engine/avoid-encoding-inline-fallback-jobs"
+      - "engine/primitive-translucent-index-writes"
     paths:
       - "ci/apply_v38_progressive_uploads.py"
       - ".github/workflows/v38c-engine-regression.yml"
@@ -81,6 +82,8 @@ jobs:
           grep -Fq "TintCellCursorTest PASS cells=5832 denseAndSparse=true" engine-results/v38-overlay.log
           grep -Fq "V38 incremental tint-cell coordinate cursor applied" engine-results/v38-overlay.log
           grep -Fq "V38 model-table coverage gate moved ahead of job serialization" engine-results/v38-overlay.log
+          grep -Fq "MeshSortIndexWriterTest PASS quadStarts=10 shortAndInt=true nativeAndByteBuffer=true" engine-results/v38-overlay.log
+          grep -Fq "V38-K translucent quad indices now use allocation-free primitive writers" engine-results/v38-overlay.log
 
       - name: Run all V31-V37 source regression suites
         shell: bash
@@ -115,6 +118,7 @@ jobs:
                -o -name "MeshJobCodec.java" \
                -o -name "MeshResultCodec.java" -o -name "SectionSnapshotBuilder.java" \
                -o -name "TintCellCursor.java" -o -name "TintSourceMetadataCache.java" \
+               -o -name "MeshSortIndexWriter.java" \
                -o -name "MeshWorkerRuntime.java" -o -name "WorkerRenderSectionRegion.java" \
                -o -iname "*worker*result*.java" \) \
             -print -exec cp --parents {} engine-results/source/ \;
