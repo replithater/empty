@@ -581,7 +581,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
                if (StagedUploadQueueWalkPolicy.shouldStopForBudget(
                      budget.remainingBytes(), budget.remainingAllocations(), copyAlignment)) {
                   staged.deferredFrames++;
-                  this.enqueueStagedAllocation(key);
+                  this.requeueStagedAllocationAtFront(key);
                   break;
                }
 
@@ -592,7 +592,7 @@ progressive_method = '''   public boolean uploadStagedAllocations(final GpuDevic
                }
                if (copyBytes <= 0L || !budget.canUpload(copyBytes)) {
                   staged.deferredFrames++;
-                  this.enqueueStagedAllocation(key);
+                  this.requeueStagedAllocationAtFront(key);
                   break;
                }
 
@@ -683,6 +683,12 @@ lookup_anchor = '''   public TlsfAllocator.@Nullable Allocation getAllocation(fi
 release_helper = '''   private void enqueueStagedAllocation(final T key) {
       if (this.stagedAllocationOrderSet.add(key)) {
          this.stagedAllocationOrder.addLast(key);
+      }
+   }
+
+   private void requeueStagedAllocationAtFront(final T key) {
+      if (this.stagedAllocationOrderSet.add(key)) {
+         this.stagedAllocationOrder.addFirst(key);
       }
    }
 
@@ -2523,7 +2529,7 @@ assert "StagedUploadQueueWalkPolicy.shouldStopForBudget(" in uber, "budget exhau
 assert "stagedAllocationCancellationOrder" in uber, "cancellations must use a dedicated maintenance lane"
 assert "StagedUploadQueueWalkPolicy.MAX_CANCELLATIONS_PER_TURN" in uber, "cancellation cleanup must be bounded"
 assert "stagedAllocationDeferredOrder" not in uber, "unbounded deferred-key restoration must be removed"
-assert "this.enqueueStagedAllocation(key);\n                  break;" in uber, "budget stop must rotate the blocked key and yield"
+assert "this.requeueStagedAllocationAtFront(key);\n                  break;" in uber, "budget stop must preserve the blocked key at the queue head and yield"
 assert "catch (RuntimeException | Error failure)" in uber, "failed uploads must requeue their live staged records"
 assert "simulated staging-copy failure" in (root / "tools/v37-gpu-upload-budget-tests/stubs/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text(), "upload exception recovery regression is missing"
 assert "cancelled entry behind blocked uploads is reclaimed without GPU budget" in (root / "tools/v37-gpu-upload-budget-tests/ProgressiveUploadTest.java").read_text(), "budget-free cancellation regression is missing"
