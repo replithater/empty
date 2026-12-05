@@ -2580,13 +2580,14 @@ staged_vertex_buffer = replace_once(
       }
 
       if (VertexScatterUploadPolicy.useSingleSliceScatter(vertexSliceCount)) {
+         StagedVertexBuffer.Draw oneDraw = Objects.requireNonNull(singleSliceDraw);
          ByteBuffer singleSlice = Objects.requireNonNull(singleSliceResult).byteBuffer();
          int singleSliceBytes = singleSlice.remaining();
-         if (singleSliceBytes != singleSliceDraw.vertexBufferSize
-               || vertexBytes != singleSliceDraw.vertexOffset + singleSliceBytes) {
+         if (singleSliceBytes != oneDraw.vertexBufferSize
+               || vertexBytes != oneDraw.vertexOffset + singleSliceBytes) {
             throw new IllegalStateException("single-slice vertex upload size does not match draw layout");
          }
-         commandEncoder.writeToBuffer(vertexGpuBuffer.slice(singleSliceDraw.vertexOffset, singleSliceBytes), singleSlice);
+         commandEncoder.writeToBuffer(vertexGpuBuffer.slice(oneDraw.vertexOffset, singleSliceBytes), singleSlice);
       } else {
          ByteBuffer scratch = this.directUploadScratch(vertexBytes);
          for (StagedVertexBuffer.Draw draw : draws) {
