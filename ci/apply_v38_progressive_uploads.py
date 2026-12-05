@@ -1493,14 +1493,16 @@ dispatcher = replace_once(
             return DISPATCH_ROUTED;
          }""",
     """            this.verifyJobBytes = verifyCopy; // exact worker inputs for the 1-in-32 tripwire
-            this.workerJobId = jobId;
-            SectionRenderDispatcher.this.workerInFlight.put(jobId, this);
             this.workerBlockEntityPositions = blockEntityPositions;
             this.workerBlockEntityPositionCount = blockEntityPositionCount;
+            this.workerJobId = jobId;
+            SectionRenderDispatcher.this.workerInFlight.put(jobId, this);
             blockEntityPositionsTransferred = true;
             return DISPATCH_ROUTED;
             } finally {
                if (!blockEntityPositionsTransferred) {
+                  this.workerBlockEntityPositions = null;
+                  this.workerBlockEntityPositionCount = 0;
                   BlockEntityPositionBufferPool.release(blockEntityPositions);
                }
             }
@@ -1539,15 +1541,18 @@ dispatcher = replace_once(
             }
             List<BlockEntity> out = new ArrayList<>(candidateCount);
             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-            for (int i = 0; i < candidateCount; ++i) {
-               long packedPos = candidates[i];
-               pos.set(BlockPos.getX(packedPos), BlockPos.getY(packedPos), BlockPos.getZ(packedPos));
-               BlockEntity blockEntity = this.region.getBlockEntity(pos);
-               if (blockEntity != null) {
-                  out.add(blockEntity);
+            try {
+               for (int i = 0; i < candidateCount; ++i) {
+                  long packedPos = candidates[i];
+                  pos.set(BlockPos.getX(packedPos), BlockPos.getY(packedPos), BlockPos.getZ(packedPos));
+                  BlockEntity blockEntity = this.region.getBlockEntity(pos);
+                  if (blockEntity != null) {
+                     out.add(blockEntity);
+                  }
                }
+            } finally {
+               this.releaseWorkerBlockEntityPositions();
             }
-            this.releaseWorkerBlockEntityPositions();
             return out;
          }
 
@@ -3036,6 +3041,9 @@ assert "private int workerBlockEntityPositionCount;" in dispatcher, "CompileTask
 assert "blockEntityPositionCount = snapshot.blockEntityPositionCount;" in dispatcher, "dispatch must capture candidate count before snapshot release"
 assert "blockEntityPositionsTransferred" in dispatcher and "if (!blockEntityPositionsTransferred)" in dispatcher, "dispatch must transfer candidate buffer ownership only after submit"
 assert "BlockEntityPositionBufferPool.release(blockEntityPositions);" in dispatcher, "untransferred candidate buffers must return to the pool on fallback/error"
+assert dispatcher.index("this.workerBlockEntityPositions = blockEntityPositions;") < dispatcher.index("SectionRenderDispatcher.this.workerInFlight.put(jobId, this);"), "CompileTask must publish leased inputs before worker completion can be routed"
+assert "this.workerBlockEntityPositionCount = 0;" in dispatcher, "candidate active count must be cleared on every task cleanup"
+assert "finally" in candidate_method and "this.releaseWorkerBlockEntityPositions();" in candidate_method, "candidate buffer must be returned even when block-entity lookup fails"
 candidate_start = dispatcher.index("private List<BlockEntity> collectBlockEntities()")
 candidate_end = dispatcher.index("void releaseWorkerBlockEntityPositions()", candidate_start)
 candidate_method = dispatcher[candidate_start:candidate_end]
