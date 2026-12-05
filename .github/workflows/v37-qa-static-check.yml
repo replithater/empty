@@ -28,6 +28,11 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Check V37 baseline HTML cache lifecycle
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v37_baseline_html_cache.py
+          python3 ci/test_v37_baseline_html_cache.py
       - name: Check JavaScript syntax
         run: |
           set -euo pipefail
