@@ -1341,6 +1341,7 @@ budget = (root / "game/src/main/java/com/mojang/blaze3d/vertex/GpuUploadBudget.j
 staging = (root / "game/src/main/java/com/mojang/blaze3d/vertex/StagingBuffer.java").read_text()
 uber = (root / "game/src/main/java/com/mojang/blaze3d/vertex/UberGpuBuffer.java").read_text()
 dispatcher = (root / "game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java").read_text()
+snapshot_builder = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java").read_text()
 
 assert "if (this.uploadedAllocations == 0)" not in budget, "first-copy oversized exception must remain removed"
 assert "remainingBytes()" in budget and "remainingAllocations()" in budget, "strict budget must expose remaining allowance"
@@ -1364,6 +1365,10 @@ assert "workerResultInstallPolicy.reset()" in dispatcher, "install policy reset 
 assert "workerResultQueue" not in dispatcher, "legacy scanning result deque must be removed"
 assert "workerResultInstallPolicy.pollError()" in dispatcher, "over-budget error path must use O(1) error lane"
 assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "worker result queue must not be linearly scanned"
+assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
+assert "Arrays.fill(this.blockLight" not in snapshot_builder, "redundant block-light scratch clear remains"
+assert "Arrays.fill(this.skyLight" not in snapshot_builder, "redundant sky-light scratch clear remains"
+assert "PackedLightNibbles.java" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/PackedLightNibbles.java").read_text(), "packed-light helper was not overlaid"
 assert "stagedAllocationOrder" in uber, "per-arena staged-upload round-robin queue missing"
 assert "enqueueStagedAllocation(key)" in uber, "deferred staged meshes must rotate to the queue tail"
 assert "entriesVisitedThisTurn" in uber, "staged-upload work must be bounded per turn"
@@ -1379,3 +1384,4 @@ print("V38 progressive upload, V38-B result fairness, and V38-C upload round-rob
 write(guards_rel, guards)
 
 print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
+print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
