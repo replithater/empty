@@ -1301,6 +1301,19 @@ snapshot_builder = replace_once(
 \t\t\t\tint z = cursor.z();""",
     "replace per-cell flat-index decode with incremental coordinate carries",
 )
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\tif (count == 0) {
+\t\t\treturn EMPTY_TINTS;
+\t\t}
+\t\tint[] row = new int[count];""",
+    """\t\tcountOut[countIndex] = count;
+\t\tif (count == 0) {
+\t\t\treturn reusableRow == null ? EMPTY_TINTS : reusableRow;
+\t\t}
+\t\tint[] row = SparseTintRowBuffer.ensureCapacity(reusableRow, count);""",
+    "reuse bounded sparse tint row and record its active prefix",
+)
 subprocess.run(
     ["python3", str(Path(__file__).resolve().parent / "test_v38_tint_cell_cursor.py")],
     check=True,
