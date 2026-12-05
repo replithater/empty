@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = (ROOT / ".github" / "workflows" / "v37-qualification.yml").read_text()
+AUDIO_PREPARER = (ROOT / "ci" / "prepare_v37_audio.py").read_text()
 
 checks = {
     "restores a checksum-addressed immutable baseline": (
@@ -42,6 +43,32 @@ checks = {
     "restore and save use the exact same cache key": (
         len([line for line in WORKFLOW.splitlines() if line.strip().startswith("key: v37-baseline-html-")]) == 2
         and len(set(line.strip() for line in WORKFLOW.splitlines() if line.strip().startswith("key: v37-baseline-html-"))) == 1
+    ),
+    "audio object cache restores before official object preparation": (
+        WORKFLOW.index("Restore official 26.2 audio object cache")
+        < WORKFLOW.index("Fetch and verify official 26.2 audio objects")
+        and ".ci-audio/object-cache" in WORKFLOW
+    ),
+    "audio cache key is pinned to the official index and preparation script": (
+        "asset32-" in WORKFLOW
+        and "hashFiles('ci/prepare_v37_audio.py')" in WORKFLOW
+        and "49da57a9512de46382d2fe4b68af047fea7a16f9" in WORKFLOW
+    ),
+    "audio cache is saved only after successful preparation and cache misses": (
+        "steps.prepare-v37-audio.outcome == 'success'" in WORKFLOW
+        and "steps.restore-v37-audio-objects.outputs.cache-hit != 'true'" in WORKFLOW
+        and "uses: actions/cache/save@v4" in WORKFLOW
+        and "Save verified official 26.2 audio object cache" in WORKFLOW
+    ),
+    "audio cache saving is non-blocking": (
+        "Save verified official 26.2 audio object cache\n        if:" in WORKFLOW
+        and "continue-on-error: true" in WORKFLOW
+    ),
+    "audio preparer validates cached bytes and evicts invalid objects": (
+        "sha1_hex(data) == digest" in AUDIO_PREPARER
+        and "cached.unlink()" in AUDIO_PREPARER
+        and "len(data) == expected_size" in AUDIO_PREPARER
+        and "ASSET_INDEX_SHA1 = \"49da57a9512de46382d2fe4b68af047fea7a16f9\"" in AUDIO_PREPARER
     ),
     "cache save does not overwrite a previously restored cache": (
         "steps.restore-v37-baseline.outputs.cache-hit != 'true'" in WORKFLOW
