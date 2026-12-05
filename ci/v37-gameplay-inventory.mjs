@@ -58,6 +58,9 @@ async function clickAtGui(page, state, x, y, button = 'left', modifiers = []) {
 }
 
 async function slot(page, index, button = 'left', modifiers = []) {
+  if (!Number.isInteger(index)) {
+    throw new Error('slot() requires an integer menu-slot index; received ' + String(index) + '\\n' + new Error('slot caller').stack);
+  }
   const state = await waitForProbe(page, s => s.slots && s.slots.some(v => v.index === index), 'menu slot ' + index);
   const entry = state.slots.find(v => v.index === index);
   if (!entry || !entry.active) throw new Error('Slot ' + index + ' is not active');
@@ -66,6 +69,9 @@ async function slot(page, index, button = 'left', modifiers = []) {
 }
 
 async function moveToSlot(page, index) {
+  if (!Number.isInteger(index)) {
+    throw new Error('moveToSlot() requires an integer menu-slot index; received ' + String(index) + '\\n' + new Error('moveToSlot caller').stack);
+  }
   const state = await waitForProbe(page, s => s.slots && s.slots.some(v => v.index === index), 'menu slot ' + index);
   const entry = state.slots.find(v => v.index === index);
   const p = await guiPoint(page, state, entry.x, entry.y);
@@ -73,6 +79,9 @@ async function moveToSlot(page, index) {
 }
 
 async function dragAcrossSlots(page, startIndex, targetIndices, button = 'left') {
+  if (!Number.isInteger(startIndex) || !Array.isArray(targetIndices) || targetIndices.some(i => !Number.isInteger(i))) {
+    throw new Error('dragAcrossSlots() requires integer menu-slot indices; start=' + String(startIndex) + ', targets=' + JSON.stringify(targetIndices));
+  }
   const initial = await waitForProbe(page, s => s.slots && s.slots.some(v => v.index === startIndex), 'drag start slot');
   const startSlot = initial.slots.find(v => v.index === startIndex);
   let p = await guiPoint(page, initial, startSlot.x, startSlot.y);
@@ -446,8 +455,9 @@ async function run() {
     s.slots.find(x => x.index === stoneMainTarget.index).id === 'minecraft:stone',
     'move stone into main inventory');
   dirtSource = findSlot(state, 'minecraft:dirt', 9, 44);
+  if (!dirtSource) throw new Error('Dirt source disappeared before moving into the main inventory');
   const dirtMainTarget = findEmptySlot(state, 9, 35, [stoneMainTarget.index, dirtSource.index]);
-  if (!dirtSource || !dirtMainTarget) throw new Error('No empty main-inventory slot for dirt');
+  if (!dirtMainTarget) throw new Error('No empty main-inventory slot for dirt');
   await slot(page, dirtSource.index, 'left');
   await slot(page, dirtMainTarget.index, 'left');
   state = await waitForProbe(page, s => s.carried.count === 0 &&
