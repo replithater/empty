@@ -33,6 +33,9 @@ jobs:
           set -euo pipefail
           node --check ci/v37-gameplay-inventory.mjs
           node --check ci/v37-fps-eight-chunk-ab.mjs
+          node --check ci/v37-fps-sample-policy.mjs
+          node --check ci/test_v37_fps_sample_policy.mjs
+          node ci/test_v37_fps_sample_policy.mjs
           grep -Fq "MIN_PHASE_FRAME_SAMPLES" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "stationary-frame-samples-below-minimum" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "incomplete-pairs=" ci/v37-fps-eight-chunk-ab.mjs
