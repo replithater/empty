@@ -995,6 +995,18 @@ mesh_job_codec_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/Mesh
 mesh_job_codec = read(mesh_job_codec_rel)
 mesh_job_codec = replace_once(
     mesh_job_codec,
+    "\t\tint p = s.blockStatePalette.length;",
+    "\t\tint p = s.blockStatePaletteCount;\n\t\tif (p < 0 || p > s.blockStatePalette.length || p > SectionSnapshot.VOLUME_CELLS) {\n\t\t\tthrow new IllegalArgumentException(\"blockStatePaletteCount is outside the palette backing array\");\n\t\t}",
+    "size worker palette serialization from the active prefix",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    "s.blockStatePalette = palette;",
+    "s.blockStatePalette = palette;\n\t\ts.blockStatePaletteCount = p;",
+    "record exact palette count on worker decode",
+)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
     """\t\tif (sparseTints) {
 \t\t\tif (s.sparseTintValues.length != SectionSnapshot.TINT_RESOLVER_COUNT) {
 \t\t\t\tthrow new IllegalArgumentException("sparseTintValues must be " + SectionSnapshot.TINT_RESOLVER_COUNT + " rows");
@@ -1400,6 +1412,12 @@ section_snapshot = replace_once(
     "public int[][] sparseTintValues;\n\t/** Active value count for each sparse tint row; backing rows may retain spare capacity. */\n\tpublic int[] sparseTintValueCounts;",
     "add active sparse tint row counts",
 )
+section_snapshot = replace_once(
+    section_snapshot,
+    "public int[] blockStatePalette;",
+    "public int[] blockStatePalette;\\n\\t/** Number of valid IDs in the reusable palette backing array. */\\n\\tpublic int blockStatePaletteCount;",
+    "add active block-state palette prefix length",
+)
 write(section_snapshot_rel, section_snapshot)
 
 sparse_tint_row_buffer_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SparseTintRowBuffer.java"
@@ -1804,6 +1822,24 @@ snapshot_builder = replace_once(
     "reuse retained tint buffers and keep them for empty rows",
 )
 
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "s.blockStatePalette = null;",
+    "s.blockStatePalette = null;\n\t\t\ts.blockStatePaletteCount = 0;",
+    "clear palette prefix before scratch reuse",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "snapshot.blockStatePalette = null;",
+    "snapshot.blockStatePalette = null;\n\t\tsnapshot.blockStatePaletteCount = 0;",
+    "drop snapshot palette alias before returning scratch to pool",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "s.blockStatePalette = paletteList.toIntArray();",
+    "s.blockStatePalette = paletteList.elements();\n\t\ts.blockStatePaletteCount = paletteList.size();",
+    "reuse retained palette backing array instead of copying each snapshot",
+)
 write(snapshot_builder_rel, snapshot_builder)
 
 # Compile/run the exact production counter and exercise duplicate/random marks over all four rows.
