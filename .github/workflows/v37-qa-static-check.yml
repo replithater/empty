@@ -42,10 +42,41 @@ jobs:
           grep -Fq "import { chromium } from 'playwright';" ci/v37-gameplay-inventory.mjs
           grep -Fq "import { chromium } from 'playwright';" ci/v37-fps-eight-chunk-ab.mjs
 
+      - name: Guard synchronous gameplay inventory slot probes
+        run: |
+          set -euo pipefail
+          grep -Fq "function findSlot(state, itemId" ci/v37-gameplay-inventory.mjs
+          grep -Fq "function findEmptySlot(state" ci/v37-gameplay-inventory.mjs
+          if grep -Fq "async function findSlot(" ci/v37-gameplay-inventory.mjs; then exit 1; fi
+          if grep -Fq "async function findEmptySlot(" ci/v37-gameplay-inventory.mjs; then exit 1; fi
+          grep -Fq "slot() requires an integer menu-slot index" ci/v37-gameplay-inventory.mjs
+          grep -Fq "moveToSlot() requires an integer menu-slot index" ci/v37-gameplay-inventory.mjs
+          grep -Fq "dragAcrossSlots() requires integer menu-slot indices" ci/v37-gameplay-inventory.mjs
+          grep -Fq "Dirt source disappeared before moving into the main inventory" ci/v37-gameplay-inventory.mjs
+
+      - name: Verify bounded Maven retry and diagnostic logging
+        run: |
+          set -euo pipefail
+          grep -Fq "MAX_MAVEN_RETRY_ATTEMPTS=6" .github/workflows/v37-qualification.yml
+          grep -Fq 'attempt_log="${aggregate_log%.log}-attempt-${attempt}.log"' .github/workflows/v37-qualification.yml
+          grep -Fq 'retry_delay=$((attempt * 30))' .github/workflows/v37-qualification.yml
+          grep -Fq "! grep -Fq 'status code 429' \"\$attempt_log\"" .github/workflows/v37-qualification.yml
+          grep -Fq 'build_standalone_with_maven_retry "V37 baseline" "$BUILD_LOG"' .github/workflows/v37-qualification.yml
+          grep -Fq 'build_standalone_with_maven_retry "V38 optimized" "$BUILD_LOG"' .github/workflows/v37-qualification.yml
+          if grep -Fq 'for attempt in 1 2 3' .github/workflows/v37-qualification.yml; then exit 1; fi
+
       - name: Check Python overlay syntax
         run: |
           set -euo pipefail
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
+
+      - name: Compile and run prechecked center-fluid lookup regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_worker_fluid_lookup_policy.py
+          python3 ci/test_v38_worker_fluid_lookup_policy.py
+          grep -Fq "WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterCell(x, y, z)" ci/apply_v38_progressive_uploads.py
+          grep -Fq "this.paletteStates[paletteIndex]" ci/apply_v38_progressive_uploads.py
 
       - name: Compile and run V38 external mesh byte-view regression
         run: |
