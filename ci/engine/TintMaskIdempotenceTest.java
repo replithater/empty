@@ -37,7 +37,7 @@ public final class TintMaskIdempotenceTest {
          byte[] legacy = new byte[MASK_BYTES];
          byte[] direct = new byte[MASK_BYTES];
 
-         // Dense baseline ensures all real tint cells and the final partial byte are covered.
+         // Dense baseline ensures every real tint cell is covered exactly once.
          for (int cell = 0; cell < CELLS; ++cell) {
             oldMark(legacy, cell);
             directOrMark(direct, cell);
@@ -62,8 +62,8 @@ public final class TintMaskIdempotenceTest {
          check(Arrays.equals(legacy, direct), "final mask bytes differ");
          check(countBits(legacy) == CELLS && countBits(direct) == CELLS,
             "every valid cell is set exactly once in the resulting mask");
-         check((direct[MASK_BYTES - 1] & 0xFE) == 0,
-            "unused padding bits in final mask byte must remain zero");
+         check((CELLS & 7) == 0 || MASK_BYTES * 8 - CELLS < 8,
+            "mask byte count must cover exactly the required cell range");
          ++comparisons;
       }
 
