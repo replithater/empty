@@ -934,6 +934,14 @@ snapshot_builder = replace_once(
     "",
     "remove redundant packed-light array clears",
 )
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """\t\t\tArrays.fill(this.biomeQuartIds, 0);
+\t\t\tArrays.fill(this.sparseTints, null);
+""",
+    "",
+    "remove redundant biome and sparse-tint scratch resets",
+)
 snapshot_builder, light_writer_changes = re.subn(
     r"if \(\(cell & 1\) == 0\) \{\s*blockLight\[nb\] \|= \(byte\) bl;\s*skyLight\[nb\] \|= \(byte\) sl;\s*\} else \{\s*blockLight\[nb\] \|= \(byte\) \(bl << 4\);\s*skyLight\[nb\] \|= \(byte\) \(sl << 4\);\s*\}",
     "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl);",
@@ -1368,6 +1376,11 @@ assert "Iterator<SectionRenderDispatcher.WorkerResult>" not in dispatcher, "work
 assert "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl)" in snapshot_builder, "snapshot light writes must use overwrite-aware nibble packer"
 assert "Arrays.fill(this.blockLight" not in snapshot_builder, "redundant block-light scratch clear remains"
 assert "Arrays.fill(this.skyLight" not in snapshot_builder, "redundant sky-light scratch clear remains"
+assert "Arrays.fill(this.biomeQuartIds" not in snapshot_builder, "constant-zero biome IDs should not be cleared each snapshot"
+assert not re.search(r"\b(?:this\.)?biomeQuartIds\s*\[[^\]]+\]\s*(?:=|\+=|\|=|&=)", snapshot_builder), "biome ID scratch must remain immutable zeroes"
+assert "Arrays.fill(this.sparseTints" not in snapshot_builder, "sparse tint references should not be cleared twice"
+assert "Arrays.fill(scratch.sparseTints, null)" in snapshot_builder, "release must clear sparse tint references before pooling scratch"
+assert "sparseTints[r] = captureTintValues" in snapshot_builder, "every sparse tint row must be overwritten during build"
 assert "public final class PackedLightNibbles" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/PackedLightNibbles.java").read_text(), "packed-light helper was not overlaid"
 assert "stagedAllocationOrder" in uber, "per-arena staged-upload round-robin queue missing"
 assert "enqueueStagedAllocation(key)" in uber, "deferred staged meshes must rotate to the queue tail"
@@ -1385,3 +1398,4 @@ write(guards_rel, guards)
 
 print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
 print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
+print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")
