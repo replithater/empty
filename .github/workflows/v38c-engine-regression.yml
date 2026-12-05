@@ -131,7 +131,7 @@ jobs:
           grep -Fq "V38-AL StagedVertexBuffer uploads one vertex slice directly with one GPU write and retains the multi-slice packed fallback" engine-results/v38-overlay.log
           grep -Fq "V38-AI MeshJobCodec uses sparse value-row lengths for exact tint sizing and validates counts during set-bit serialization" engine-results/v38-overlay.log
           grep -Fq "V38-R MeshJobCodec serializes tint values by set-bit iteration" engine-results/v38-overlay.log
-          grep -Fq "TintResolverRowCacheTest PASS knownRows=4 unknownRows=-1 repeatedIdentity=true reset=true" engine-results/v38-overlay.log
+          grep -Fq "TintResolverRowCacheTest PASS knownRows=4 unknownRows=-1 repeatedIdentity=true rowArrayCached=true reset=true" engine-results/v38-overlay.log
           grep -Fq "V38-T worker region caches tint resolver identity rows" engine-results/v38-overlay.log
           grep -Fq "TintMaskValueReaderTest PASS productionCells=5832 patterns=7 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
           grep -Fq "V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration" engine-results/v38-overlay.log
