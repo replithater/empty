@@ -17,6 +17,7 @@ on:
       - "engine/reuse-sparse-tint-value-counts"
       - "engine/zero-copy-single-slice-webgl-upload"
       - "engine/paired-benchmark-summary-pr43"
+      - "engine/bounded-staged-upload-scan-pr44"
       - "engine/cache-repeated-tint-state"
       - "engine/incremental-tint-cell-coordinates"
       - "engine/avoid-encoding-inline-fallback-jobs"
@@ -113,6 +114,8 @@ jobs:
           grep -Fq "MeshSortIndexWriterTest PASS quadStarts=10 shortAndInt=true nativeAndByteBuffer=true" engine-results/v38-overlay.log
           grep -Fq "V38-K translucent quad indices now use allocation-free primitive writers" engine-results/v38-overlay.log
           grep -Fq "V38-L skipped per-cell fluid reads after the prechecked fluidless-section gate" engine-results/v38-overlay.log
+          grep -Fq "WorkerFluidLookupPolicyTest PASS centerCells=4096 neighborFallbackCells=1736 totalVolume=5832" engine-results/v38-overlay.log
+          grep -Fq "V38-AV WorkerRenderSectionRegion bypasses palette fluid lookups for the prechecked center section and preserves neighbor fallback" engine-results/v38-overlay.log
           grep -Fq "V38-M MeshResultCodec sizes vertex payloads from Result metadata and removes temporary per-result arrays" engine-results/v38-overlay.log
           grep -Fq "ExternalMeshByteViewTest PASS rangeSemantics=true sharedBacking=true singleSliceHandoff=true" engine-results/v38-overlay.log
           grep -Fq "V38-AM MeshResultCodec reuses the external Result slice for worker vertex blobs" engine-results/v38-overlay.log

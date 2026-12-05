@@ -1,0 +1,68 @@
+import org.gradle.api.GradleException
+
+// The standalone TeaVM toolchain resolves ordinary Maven Central artifacts through
+// the Gradle Plugin Portal as well as Maven Central. Prioritize Google's documented
+// Maven Central mirror, but retain the original repositories as fallbacks for markers
+// or artifacts that are not mirrored.
+final String googleMavenCentralMirrorUrl =
+    "https://maven-central.storage-download.googleapis.com/maven2/"
+
+def prioritizeGoogleMirror = { repositories, String scope ->
+    // Adding an explicit repository disables Gradle's implicit Plugin Portal default.
+    // Restore it after the mirror so settings plugin markers still resolve.
+    if (scope == "pluginManagement"
+            && repositories.findByName("Gradle Central Plugin Repository") == null) {
+        repositories.gradlePluginPortal()
+    }
+
+    def mirror = repositories.findByName("GoogleMavenCentralMirror")
+    if (mirror == null) {
+        mirror = repositories.maven {
+            name = "GoogleMavenCentralMirror"
+            url = googleMavenCentralMirrorUrl
+        }
+    } else {
+        mirror.url = googleMavenCentralMirrorUrl
+    }
+
+    if (repositories.isEmpty() || repositories.first().name != "GoogleMavenCentralMirror") {
+        repositories.remove(mirror)
+        repositories.addFirst(mirror)
+    }
+
+    if (repositories.isEmpty() || repositories.first().name != "GoogleMavenCentralMirror") {
+        throw new GradleException("Google Maven Central mirror was not first in " + scope)
+    }
+    if (scope == "pluginManagement"
+            && repositories.findByName("Gradle Central Plugin Repository") == null) {
+        throw new GradleException("Gradle Plugin Portal fallback is missing from pluginManagement")
+    }
+    println("[ci-maven-mirror] prioritized Google Maven Central mirror for " + scope)
+}
+
+// Runs before settings.gradle(.kts), including its pluginManagement repositories.
+gradle.beforeSettings { settings ->
+    prioritizeGoogleMirror(settings.pluginManagement.repositories, "pluginManagement")
+    prioritizeGoogleMirror(settings.buildscript.repositories, "settings buildscript")
+}
+
+// Settings scripts can append repositories after beforeSettings; reassert precedence
+// after settings evaluation and cover centralized project dependency repositories.
+gradle.settingsEvaluated { settings ->
+    prioritizeGoogleMirror(settings.pluginManagement.repositories, "pluginManagement")
+    prioritizeGoogleMirror(settings.buildscript.repositories, "settings buildscript")
+    prioritizeGoogleMirror(settings.dependencyResolutionManagement.repositories,
+        "dependencyResolutionManagement")
+}
+
+// Add the mirror before project scripts evaluate, then reassert it after repositories
+// declared by individual projects/buildscript blocks have been added.
+gradle.beforeProject { project ->
+    prioritizeGoogleMirror(project.buildscript.repositories, project.path + " buildscript")
+    prioritizeGoogleMirror(project.repositories, project.path + " project")
+}
+
+gradle.afterProject { project ->
+    prioritizeGoogleMirror(project.buildscript.repositories, project.path + " buildscript")
+    prioritizeGoogleMirror(project.repositories, project.path + " project")
+}
