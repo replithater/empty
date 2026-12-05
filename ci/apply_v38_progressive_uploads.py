@@ -1010,7 +1010,7 @@ snapshot_builder = read(snapshot_builder_rel)
 # V38-L: the only production caller runs sectionHasFluid() before build(); workerable
 # snapshots therefore contain no fluids, so do not re-query fluid state for every center cell.
 snapshot_builder, fluid_water_checks_removed = re.subn(
-    r"(?m)^([ \\t]*)if \\(state\\.getFluidState\\(\\)\\.getType\\(\\)\\.isSame\\(Fluids\\.WATER\\)\\) \\{\\n[ \\t]*markTintCell\\(tintMask\\[SectionSnapshot\\.TINT_WATER\\], cell\\);\\n\\1\\}",
+    r"(?m)^([ \t]*)if \(state\.getFluidState\(\)\.getType\(\)\.isSame\(Fluids\.WATER\)\) \{\n[ \t]*markTintCell\(tintMask\[SectionSnapshot\.TINT_WATER\], cell\);\n\1\}",
     "",
     snapshot_builder,
     count=1,
