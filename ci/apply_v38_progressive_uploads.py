@@ -1053,7 +1053,73 @@ worker_region = replace_once(
 \t}""",
     "use cached world-coordinate bounds for the prechecked center fluid fast path",
 )
+# V38-AX: traverse the captured center palette with the exact X/Y/Z loop strides
+# used by SectionCompiler (X is innermost) instead of rebuilding a 3D array index
+# from world coordinates for every one of the 4,096 center cells.
+center_palette_cursor_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/CenterPaletteCellCursor.java"
+center_palette_cursor_source = (engine_source_dir / "CenterPaletteCellCursor.java").read_text()
+write(center_palette_cursor_rel, center_palette_cursor_source)
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_center_palette_cell_cursor.py")],
+    check=True,
+)
+
+center_palette_method = """\tpublic int getCenterPaletteIndex(final int wx, final int wy, final int wz) {
+\t\tint x = wx - (this.snap.sectionX << 4) + 1;
+\t\tint y = wy - (this.snap.sectionY << 4) + 1;
+\t\tint z = wz - (this.snap.sectionZ << 4) + 1;
+\t\treturn this.snap.blockStateIndices[(x * SectionSnapshot.VOLUME_DIM + y) * SectionSnapshot.VOLUME_DIM + z];
+\t}"""
+center_palette_method_with_cell = center_palette_method + """
+
+\t/**
+\t * Reads a center palette index from a precomputed volume-cell offset. The caller must
+\t * provide an offset produced by CenterPaletteCellCursor for the center 16-cube.
+\t */
+\tpublic int getCenterPaletteIndexAtCell(final int cell) {
+\t\treturn this.snap.blockStateIndices[cell];
+\t}"""
+worker_region = replace_once(
+    worker_region,
+    center_palette_method,
+    center_palette_method_with_cell,
+    "add direct center palette lookup by precomputed volume-cell offset",
+)
 write(worker_region_rel, worker_region)
+
+section_compiler_rel = "game/src/main/java/net/minecraft/client/renderer/chunk/SectionCompiler.java"
+section_compiler = read(section_compiler_rel)
+section_compiler = replace_once(
+    section_compiler,
+    "import net.lax1dude.eaglercraft.v1_8.mesh.WorkerRenderSectionRegion;\\n",
+    "import net.lax1dude.eaglercraft.v1_8.mesh.WorkerRenderSectionRegion;\\nimport net.lax1dude.eaglercraft.v1_8.mesh.CenterPaletteCellCursor;\\n",
+    "import center palette cell cursor",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ) {",
+    "      int workerPaletteCellBase = CenterPaletteCellCursor.FIRST_CENTER_CELL_INDEX;\\n      for (int blockZ = minBlockZ; blockZ < minBlockZ + 16; ++blockZ, workerPaletteCellBase += CenterPaletteCellCursor.Z_STRIDE) {\\n         int workerPaletteCellRowBase = workerPaletteCellBase;",
+    "initialize and advance the worker palette Z cell cursor",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY) {",
+    "         for (int blockY = minBlockY; blockY < minBlockY + 16; ++blockY, workerPaletteCellRowBase += CenterPaletteCellCursor.Y_STRIDE) {\\n            int workerPaletteCell = workerPaletteCellRowBase;",
+    "initialize and advance the worker palette Y row cursor",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "            for (int blockX = minBlockX; blockX < minBlockX + 16; ++blockX) {",
+    "            for (int blockX = minBlockX; blockX < minBlockX + 16; ++blockX, workerPaletteCell += CenterPaletteCellCursor.X_STRIDE) {",
+    "advance the worker palette X cell cursor",
+)
+section_compiler = replace_once(
+    section_compiler,
+    "workerRegion.getCenterPaletteIndex(blockX, blockY, blockZ)",
+    "workerRegion.getCenterPaletteIndexAtCell(workerPaletteCell)",
+    "replace per-cell center palette coordinate arithmetic with cursor lookup",
+)
+write(section_compiler_rel, section_compiler)
 
 # Compile/run the exhaustive equivalence regression for the combined predicate.
 volume_bounds_test_rel = "tools/v37-gpu-upload-budget-tests/VolumeCellBoundsTest.java"
