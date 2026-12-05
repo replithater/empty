@@ -1575,6 +1575,24 @@ snapshot_builder = replace_once(
 snapshot_builder = replace_once(
     snapshot_builder,
     "\t\t\t\tint blockY = volOriginY + y;\n\t\t\t\tfor (int z = 0; z < SectionSnapshot.VOLUME_DIM; ++z, ++cell) {",
+    "\t\t\t\tint blockY = volOriginY + y;\n"
+    "\t\t\t\tlong blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);\n"
+    "\t\t\t\tfor (int z = 0; z < SectionSnapshot.VOLUME_DIM; ++z, ++cell) {",
+    "build one packed light key for each X/Y row",
+)
+
+# V38-AG: X is constant across an 18-cell slice. Build its initial row base
+# once, then advance the low Y field by one between Z rows. Rebase at the
+# 12-bit Y wrap so carry cannot corrupt the adjacent Z field.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {\n"
+    "\t\t\tint blockX = volOriginX + x;\n"
+    "\t\t\tfor (int y = 0; y < SectionSnapshot.VOLUME_DIM; ++y) {\n"
+    "\t\t\t\tint blockY = volOriginY + y;\n"
+    "\t\t\t\tlong blockNode = BlockPos.asLong(blockX, blockY, volOriginZ);",
+    "\t\tfor (int x = 0; x < SectionSnapshot.VOLUME_DIM; ++x) {\n"
+    "\t\t\tint blockX = volOriginX + x;\n"
     "\t\t\tlong blockPosRowBase = BlockPos.asLong(blockX, volOriginY, volOriginZ);\n"
     "\t\t\tfor (int y = 0; y < SectionSnapshot.VOLUME_DIM; ++y) {\n"
     "\t\t\t\tint blockY = volOriginY + y;\n"
@@ -1585,9 +1603,8 @@ snapshot_builder = replace_once(
     "\t\t\t\t\t\tblockPosRowBase += packedBlockPosYStep;\n"
     "\t\t\t\t\t}\n"
     "\t\t\t\t}\n"
-    "\t\t\t\tlong blockNode = blockPosRowBase;\n"
-    "\t\t\t\tfor (int z = 0; z < SectionSnapshot.VOLUME_DIM; ++z, ++cell) {",
-    "build one packed light key for each X/Y row",
+    "\t\t\t\tlong blockNode = blockPosRowBase;",
+    "advance packed Y row base and rebase at 12-bit wrap",
 )
 snapshot_builder = replace_once(
     snapshot_builder,
