@@ -83,6 +83,43 @@ jobs:
                               print(f"{k}: {lines[k-1]}")
           PY
 
+      - name: Inspect block lighting cache implementation and lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT="handoff/V37-26.2-Handoff-20261202/SOURCE/project"
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("handoff/V37-26.2-Handoff-20261202/SOURCE/project/game/src/main/java")
+          lighter = root / "net/minecraft/client/renderer/block/BlockModelLighter.java"
+          lines = lighter.read_text().splitlines()
+          start = next(i for i,line in enumerate(lines) if "public static class Cache" in line)
+          end = next(i for i in range(start + 1, len(lines)) if lines[i] == "   }" and i > start + 20)
+          print("===== BlockModelLighter.Cache =====")
+          for i in range(start, min(end + 1, len(lines))):
+              print(f"{i+1}: {lines[i]}")
+          print("===== BlockModelLighter.Cache call sites =====")
+          for path in sorted(root.rglob("*.java")):
+              try:
+                  source = path.read_text(errors="replace").splitlines()
+              except OSError:
+                  continue
+              hits = [i for i,line in enumerate(source) if "BlockModelLighter" in line or ".enable()" in line or ".disable()" in line]
+              if not hits:
+                  continue
+              relevant = [i for i in hits if "BlockModelLighter" in source[i] or "clearCache" in source[i] or "enableCache" in source[i]]
+              if relevant:
+                  print(f"--- {path.relative_to(root)} ---")
+                  for i in relevant:
+                      lo,hi=max(0,i-6),min(len(source),i+10)
+                      for j in range(lo,hi):
+                          print(f"{j+1}: {source[j]}")
+          print("===== LightCoordsUtil =====")
+          for path in root.rglob("LightCoordsUtil.java"):
+              for i,line in enumerate(path.read_text(errors="replace").splitlines(),1):
+                  print(f"{i}: {line}")
+          PY
+
       - name: Print full section compiler source
         run: |
           set -euo pipefail
