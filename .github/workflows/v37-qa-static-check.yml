@@ -41,6 +41,16 @@ jobs:
           set -euo pipefail
           python3 -m py_compile ci/apply_v38_gameplay_probe.py
 
+      - name: Compile and run bounded staged-upload queue-walk regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_staged_upload_queue_walk_policy.py
+          python3 ci/test_v38_staged_upload_queue_walk_policy.py
+          grep -Fq "MAX_QUEUE_SCAN = 64" ci/engine/StagedUploadQueueWalkPolicy.java
+          grep -Fq "MAX_CANCELLATIONS_PER_TURN = 128" ci/engine/StagedUploadQueueWalkPolicy.java
+          grep -Fq "StagedUploadQueueWalkPolicy.maxEntriesToVisit" ci/apply_v38_progressive_uploads.py
+          grep -Fq "StagedUploadQueueWalkPolicy.shouldStopForBudget" ci/apply_v38_progressive_uploads.py
+
       - name: Compile and run V38 worker-result fairness regression
         run: |
           set -euo pipefail
