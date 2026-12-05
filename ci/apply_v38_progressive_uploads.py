@@ -2932,17 +2932,22 @@ assert "byteCount > activeCount - next" in tint_writer and "if (next != activeCo
 assert "int fullBytes = tintCellCount >>> 3;" in tint_writer and "int tailBits = tintCellCount & 7;" in tint_writer, "tint mask byte prefix and partial tail must be split before iteration"
 assert "if (cell < tintCellCount)" not in tint_writer, "per-set-bit tint cell bounds branch remains"
 assert "sparse ? row[next++] : row[cell]" not in tint_writer, "per-set-bit sparse/dense mode branch remains"
-decode_tints_start = mesh_job_codec.index("int[][] tints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];")
+decode_tints_start = mesh_job_codec.index("TintMaskValueRow[] tintValueRows = new TintMaskValueRow[SectionSnapshot.TINT_RESOLVER_COUNT];")
 decode_tints_end = mesh_job_codec.index("s.tintMask = tintMask;", decode_tints_start)
 decode_tints_section = mesh_job_codec[decode_tints_start:decode_tints_end]
-assert "TintMaskValueReader.readPresentValues(buf, mask, row, valueCount, SectionSnapshot.TINT_CELLS);" in decode_tints_section, "job decoder must use density-aware tint mask reader"
+assert "TintMaskValueRow.readPresentValues(buf, mask, valueCount, SectionSnapshot.TINT_CELLS)" in decode_tints_section, "job decoder must construct a compact/dense tint row view from each mask and active value count"
+assert "tintValueRows[r] = row;" in decode_tints_section, "decoded tint row views must be stored in resolver order"
+assert "s.tintValueRows = tintValueRows;" in decode_tints_section and "s.tints = null;" in decode_tints_section, "worker snapshots must retain row views instead of the dense tint matrix"
+assert "int[] row = new int[SectionSnapshot.TINT_CELLS];" not in decode_tints_section, "legacy dense tint-row allocation remains in MeshJobCodec"
 assert "for (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i)" not in decode_tints_section, "legacy dense per-cell tint decode remains"
 assert "actualCount" not in decode_tints_section, "separate tint mask bit-count pass remains"
 assert "Integer.bitCount" not in decode_tints_section, "separate tint mask bit-count traversal remains"
-assert "valueCount > (tintCellCount >>> 1)" in tint_mask_reader, "decoder must retain density-based strategy selection"
-assert "Arrays.fill(row, -1);" in tint_mask_reader, "sparse decoding must initialize absent cells to -1"
-assert "Integer.numberOfTrailingZeros(bits)" in tint_mask_reader and "bits &= bits - 1;" in tint_mask_reader, "sparse decoding must visit set bits only"
-assert "TINT_RESOLVER_COUNT = 4" in section_snapshot, "scalar tint-count storage requires exactly four resolver rows"
+assert "TintMaskValueReader.readPresentValues(in, mask, dense, valueCount, tintCellCount);" in tint_mask_value_row, "high-density compact-row fallback must use the proven dense decoder"
+assert "valueCount > (tintCellCount >>> 1)" in tint_mask_value_row, "row view must retain density-based sparse/dense strategy selection"
+assert "Arrays.fill(row, -1);" in tint_mask_reader, "dense fallback sparse path must initialize absent cells to -1"
+assert "Integer.numberOfTrailingZeros(bits)" in tint_mask_reader and "bits &= bits - 1;" in tint_mask_reader, "dense fallback sparse decoding must visit set bits only"
+assert "prefixCounts[byteIndex]" in tint_mask_value_row and "Integer.bitCount(maskByte & (bit - 1))" in tint_mask_value_row, "compact sparse tint lookups must use bounded byte-rank metadata"
+assert "TINT_RESOLVER_COUNT = 4" in section_snapshot, "fixed tint-row storage requires exactly four resolver rows"
 assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
 coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette, snapshot.blockStatePaletteCount);")
 job_encode = dispatcher.index("jobBytes = tableCovered ? MeshJobCodec.encode(snapshot) : null;")
