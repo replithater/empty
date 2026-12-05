@@ -61,8 +61,11 @@ checks = {
         and "Save verified official 26.2 audio object cache" in WORKFLOW
     ),
     "audio cache saving is non-blocking": (
-        "Save verified official 26.2 audio object cache\n        if:" in WORKFLOW
-        and "continue-on-error: true" in WORKFLOW
+        WORKFLOW[WORKFLOW.index("Save verified official 26.2 audio object cache"):WORKFLOW.index("Check browser gameplay and FPS harness syntax")].find("continue-on-error: true") >= 0
+    ),
+    "audio cache restore and save use the same asset-index key": (
+        len([line for line in WORKFLOW.splitlines() if line.strip().startswith("key: v37-audio-objects-")]) == 2
+        and len(set(line.strip() for line in WORKFLOW.splitlines() if line.strip().startswith("key: v37-audio-objects-"))) == 1
     ),
     "audio preparer validates cached bytes and evicts invalid objects": (
         "sha1_hex(data) == digest" in AUDIO_PREPARER
