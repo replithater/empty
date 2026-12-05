@@ -82,3 +82,9 @@ jobs:
                           for k in range(lo,hi):
                               print(f"{k}: {lines[k-1]}")
           PY
+
+      - name: Print full section compiler source
+        run: |
+          set -euo pipefail
+          PROJECT="handoff/V37-26.2-Handoff-20261202/SOURCE/project"
+          sed -n '1,300p' "$PROJECT/game/src/main/java/net/minecraft/client/renderer/chunk/SectionCompiler.java"
