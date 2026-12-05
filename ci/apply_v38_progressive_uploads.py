@@ -2520,6 +2520,99 @@ with tempfile.TemporaryDirectory(prefix="buffer-builder-vertex-boundary-") as te
     )
 print("V38-AJ BufferBuilder skips completed non-line endLastVertex no-ops while preserving incomplete validation and line duplication.")
 
+# V38-AL: a single vertex slice can be submitted directly with one GPU write,
+# bypassing the intermediate CPU scratch copy while keeping the same write-call count.
+vertex_scatter_policy_rel = "game/src/main/java/net/minecraft/client/renderer/VertexScatterUploadPolicy.java"
+vertex_scatter_policy = (engine_source_dir / "VertexScatterUploadPolicy.java").read_text()
+write(vertex_scatter_policy_rel, vertex_scatter_policy)
+
+staged_vertex_buffer_rel = "game/src/main/java/net/minecraft/client/renderer/StagedVertexBuffer.java"
+staged_vertex_buffer = read(staged_vertex_buffer_rel)
+staged_vertex_buffer = replace_once(
+    staged_vertex_buffer,
+    """      int vertexBytes = 0;
+      for (StagedVertexBuffer.Draw draw : draws) {
+         if (!draw.isEmpty()) {
+            vertexBytes = Math.max(vertexBytes, draw.vertexOffset + draw.vertexBufferSize);
+         }
+      }
+
+      ByteBuffer scratch = this.directUploadScratch(vertexBytes);
+      for (StagedVertexBuffer.Draw draw : draws) {
+         if (!draw.isEmpty()) {
+            scratch.position(draw.vertexOffset);
+            for (ByteBufferBuilder.Result slice : draw.vertexBufferSlices) {
+               scratch.put(slice.byteBuffer());
+            }
+         }
+      }
+      scratch.position(0);
+      scratch.limit(vertexBytes);
+      commandEncoder.writeToBuffer(vertexGpuBuffer.slice(0L, vertexBytes), scratch);""",
+    """      int vertexBytes = 0;
+      int vertexSliceCount = 0;
+      StagedVertexBuffer.Draw singleSliceDraw = null;
+      ByteBufferBuilder.Result singleSliceResult = null;
+      for (StagedVertexBuffer.Draw draw : draws) {
+         if (!draw.isEmpty()) {
+            vertexBytes = Math.max(vertexBytes, draw.vertexOffset + draw.vertexBufferSize);
+            for (ByteBufferBuilder.Result slice : draw.vertexBufferSlices) {
+               if (++vertexSliceCount == 1) {
+                  singleSliceDraw = draw;
+                  singleSliceResult = slice;
+               }
+            }
+         }
+      }
+
+      ByteBuffer scratch;
+      if (VertexScatterUploadPolicy.useSingleSliceScatter(vertexSliceCount)) {
+         StagedVertexBuffer.Draw oneDraw = Objects.requireNonNull(singleSliceDraw);
+         ByteBuffer singleSlice = Objects.requireNonNull(singleSliceResult).byteBuffer();
+         int singleSliceBytes = singleSlice.remaining();
+         if (singleSliceBytes != oneDraw.vertexBufferSize
+               || vertexBytes != oneDraw.vertexOffset + singleSliceBytes) {
+            throw new IllegalStateException("single-slice vertex upload size does not match draw layout");
+         }
+         commandEncoder.writeToBuffer(vertexGpuBuffer.slice(oneDraw.vertexOffset, singleSliceBytes), singleSlice);
+      } else {
+         scratch = this.directUploadScratch(vertexBytes);
+         for (StagedVertexBuffer.Draw draw : draws) {
+            if (!draw.isEmpty()) {
+               scratch.position(draw.vertexOffset);
+               for (ByteBufferBuilder.Result slice : draw.vertexBufferSlices) {
+                  scratch.put(slice.byteBuffer());
+               }
+            }
+         }
+         scratch.position(0);
+         scratch.limit(vertexBytes);
+         commandEncoder.writeToBuffer(vertexGpuBuffer.slice(0L, vertexBytes), scratch);
+      }""",
+    "use single-slice zero-copy GPU upload while retaining packed multi-slice fallback",
+)
+write(staged_vertex_buffer_rel, staged_vertex_buffer)
+assert "VertexScatterUploadPolicy.useSingleSliceScatter(vertexSliceCount)" in staged_vertex_buffer, "single-slice scatter policy must gate the direct source-buffer upload"
+assert "vertexGpuBuffer.slice(oneDraw.vertexOffset, singleSliceBytes)" in staged_vertex_buffer, "single-slice upload must write to the draw's exact packed destination offset"
+assert "scratch.put(slice.byteBuffer())" in staged_vertex_buffer, "multi-slice packed fallback must remain available"
+assert staged_vertex_buffer.count("commandEncoder.writeToBuffer(") >= 2, "direct upload must retain both scatter and packed vertex writes"
+# Compile and run the policy regression against the helper written into the source tree.
+vertex_scatter_test_rel = "tools/v37-gpu-upload-budget-tests/VertexScatterUploadPolicyTest.java"
+vertex_scatter_test = (engine_source_dir / "VertexScatterUploadPolicyTest.java").read_text()
+write(vertex_scatter_test_rel, vertex_scatter_test)
+with tempfile.TemporaryDirectory(prefix="vertex-scatter-upload-policy-") as temp_dir:
+    policy_source_path = ROOT / vertex_scatter_policy_rel
+    policy_test_path = ROOT / vertex_scatter_test_rel
+    subprocess.run(
+        ["javac", "-Xlint:all", "-Werror", "-d", temp_dir, str(policy_source_path), str(policy_test_path)],
+        check=True,
+    )
+    subprocess.run(
+        ["java", "-cp", temp_dir, "net.minecraft.client.renderer.VertexScatterUploadPolicyTest"],
+        check=True,
+    )
+print("V38-AL StagedVertexBuffer uploads one vertex slice directly with one GPU write and retains the multi-slice packed fallback.")
+
 print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
 print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")

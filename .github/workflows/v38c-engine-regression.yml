@@ -8,12 +8,14 @@ on:
       - ".github/workflows/v38c-engine-regression.yml"
   pull_request:
     branches:
+      - "engine/skip-bufferbuilder-noop-vertex-finalization"
       - "engine/chunk-result-install-fairness"
       - "engine/staged-upload-round-robin"
       - "engine/constant-time-worker-result-queues"
       - "engine/skip-redundant-light-buffer-clears"
       - "engine/reuse-snapshot-zero-scratch"
       - "engine/reuse-sparse-tint-value-counts"
+      - "engine/zero-copy-single-slice-webgl-upload"
       - "engine/cache-repeated-tint-state"
       - "engine/incremental-tint-cell-coordinates"
       - "engine/avoid-encoding-inline-fallback-jobs"
@@ -119,6 +121,8 @@ jobs:
           grep -Fq "TintMaskValueWriterTest PASS cells=5832 patterns=6 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
           grep -Fq "BufferBuilderVertexBoundaryTest PASS cases=24" engine-results/v38-overlay.log
           grep -Fq "V38-AJ BufferBuilder skips completed non-line endLastVertex no-ops while preserving incomplete validation and line duplication" engine-results/v38-overlay.log
+          grep -Fq "VertexScatterUploadPolicyTest PASS cases=5 singleSliceOnly=true packedFallbackPreserved=true" engine-results/v38-overlay.log
+          grep -Fq "V38-AL StagedVertexBuffer uploads one vertex slice directly with one GPU write and retains the multi-slice packed fallback" engine-results/v38-overlay.log
           grep -Fq "V38-AI MeshJobCodec uses sparse value-row lengths for exact tint sizing and validates counts during set-bit serialization" engine-results/v38-overlay.log
           grep -Fq "V38-R MeshJobCodec serializes tint values by set-bit iteration" engine-results/v38-overlay.log
           grep -Fq "TintResolverRowCacheTest PASS knownRows=4 unknownRows=-1 repeatedIdentity=true reset=true" engine-results/v38-overlay.log
