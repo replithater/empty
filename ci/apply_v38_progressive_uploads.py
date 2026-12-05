@@ -926,7 +926,24 @@ worker_region = replace_once(
 				|| rz >= SectionSnapshot.TINT_DIM) {""",
     "combine worker tint coordinate negative checks",
 )
+worker_region = replace_once(
+    worker_region,
+    """\t\tint x = wx - (this.snap.sectionX << 4) + 1;
+\t\tint y = wy - (this.snap.sectionY << 4) + 1;
+\t\tint z = wz - (this.snap.sectionZ << 4) + 1;""",
+    """\t\tint x = wx - this.volOriginX;
+\t\tint y = wy - this.volOriginY;
+\t\tint z = wz - this.volOriginZ;""",
+    "reuse snapshot-cached section origins in center palette lookup",
+)
 write(worker_region_rel, worker_region)
+
+# Compile/run exhaustive coordinate equivalence over negative, zero, positive,
+# and large section coordinates; the Java source is also run by fast static CI.
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_section_center_index.py")],
+    check=True,
+)
 
 # Compile/run the exhaustive equivalence regression for the combined predicate.
 volume_bounds_test_rel = "tools/v37-gpu-upload-budget-tests/VolumeCellBoundsTest.java"
@@ -2467,6 +2484,20 @@ assert "final class TintCellCursor" in (root / "game/src/main/java/net/lax1dude/
 assert "resolverRow(source.biomeColorResolver())" not in snapshot_builder, "per-cell resolver identity scan remains"
 assert "source.biomeColorYOffset(state)" not in snapshot_builder, "per-cell tint offset lookup remains"
 assert "private static int resolverRow(" not in snapshot_builder, "obsolete builder-local resolver scan remains"
+
+center_lookup_start = worker_region.index("public int getCenterPaletteIndex(")
+center_lookup_end = worker_region.index("\n\tpublic int getPaletteIndex(", center_lookup_start)
+center_lookup = worker_region[center_lookup_start:center_lookup_end]
+assert center_lookup, "center palette lookup method is missing"
+assert "int x = wx - this.volOriginX;" in center_lookup, "center lookup must reuse cached X origin"
+assert "int y = wy - this.volOriginY;" in center_lookup, "center lookup must reuse cached Y origin"
+assert "int z = wz - this.volOriginZ;" in center_lookup, "center lookup must reuse cached Z origin"
+assert "this.snap.sectionX << 4" not in center_lookup, "center lookup must not recompute section X shift"
+assert "this.snap.sectionY << 4" not in center_lookup, "center lookup must not recompute section Y shift"
+assert "this.snap.sectionZ << 4" not in center_lookup, "center lookup must not recompute section Z shift"
+assert "this.volOriginX = (snap.sectionX << 4) - 1;" in worker_region, "cached X origin must be initialized in load"
+assert "this.volOriginY = (snap.sectionY << 4) - 1;" in worker_region, "cached Y origin must be initialized in load"
+assert "this.volOriginZ = (snap.sectionZ << 4) - 1;" in worker_region, "cached Z origin must be initialized in load"
 assert "public final class PackedLightNibbles" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/PackedLightNibbles.java").read_text(), "packed-light helper was not overlaid"
 assert "stagedAllocationOrder" in uber, "per-arena staged-upload round-robin queue missing"
 assert "enqueueStagedAllocation(key)" in uber, "deferred staged meshes must rotate to the queue tail"
@@ -2612,6 +2643,7 @@ with tempfile.TemporaryDirectory(prefix="vertex-scatter-upload-policy-") as temp
         check=True,
     )
 print("V38-AL StagedVertexBuffer uploads one vertex slice directly with one GPU write and retains the multi-slice packed fallback.")
+print("V38-AM worker center-palette lookups reuse section origins precomputed during snapshot load.")
 
 print("V38 progressive GPU uploads, bounded worker-result fairness, and per-arena upload round-robin applied.")
 print("V38 packed-light nibble overwrite path applied; redundant scratch clears removed.")
