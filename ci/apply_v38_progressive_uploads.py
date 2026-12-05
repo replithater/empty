@@ -2135,13 +2135,13 @@ assert "lastPaletteId = Block.getId(state);" in snapshot_builder, "global block 
 assert "int id = lastPaletteId;" in snapshot_builder, "snapshot cell must use cached global block ID"
 assert "boolean lastPaletteStateIsAir = true;" in snapshot_builder, "snapshot builder must initialize cached air-state flag"
 assert "lastPaletteStateIsAir = state.isAir();" in snapshot_builder, "air state must refresh on palette identity changes"
+snapshot_scan_start = snapshot_builder.index("int cell = 0;")
+snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.toIntArray();", snapshot_scan_start)
+snapshot_scan = snapshot_builder[snapshot_scan_start:snapshot_scan_end]
 assert "lastPaletteIndex = paletteMap.get(paletteId);" in snapshot_scan, "palette map lookup must occur on state identity changes"
 assert snapshot_scan.count("lastPaletteIndex = paletteMap.get(paletteId);") == 1, "palette index lookup must have one identity-run cache site"
 assert "indices[cell] = lastPaletteIndex;" in snapshot_scan, "snapshot cell must use the cached palette index"
 assert "int pi = paletteMap.get(id);" not in snapshot_scan, "per-cell palette map lookup remains"
-snapshot_scan_start = snapshot_builder.index("int cell = 0;")
-snapshot_scan_end = snapshot_builder.index("s.blockStatePalette = paletteList.toIntArray();", snapshot_scan_start)
-snapshot_scan = snapshot_builder[snapshot_scan_start:snapshot_scan_end]
 assert "if (!lastPaletteStateIsAir && x > 0" in snapshot_scan, "center cell predicate must use cached air-state flag"
 assert snapshot_scan.count("lastPaletteStateIsAir = state.isAir();") == 1, "air-state lookup must occur only in the palette identity-change branch"
 assert "if (!state.isAir()" not in snapshot_scan, "per-cell isAir predicate remains in snapshot loop"
