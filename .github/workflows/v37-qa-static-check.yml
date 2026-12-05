@@ -75,7 +75,11 @@ jobs:
           set -euo pipefail
           python3 -m py_compile ci/test_v38_worker_fluid_lookup_policy.py
           python3 ci/test_v38_worker_fluid_lookup_policy.py
-          grep -Fq "WorkerFluidLookupPolicy.isPrecheckedFluidlessCenterCell(x, y, z)" ci/apply_v38_progressive_uploads.py
+          grep -Fq "isPrecheckedFluidlessCenterPosition" ci/engine/WorkerFluidLookupPolicy.java
+          grep -Fq "this.centerMinX = this.volOriginX + 1;" ci/apply_v38_progressive_uploads.py
+          grep -Fq "this.centerMaxExclusiveX = this.centerMinX + SectionSnapshot.VOLUME_DIM - 2;" ci/apply_v38_progressive_uploads.py
+          grep -Fq "wx >= this.centerMinX && wx < this.centerMaxExclusiveX" ci/apply_v38_progressive_uploads.py
+          grep -Fq "volCell(wx, wy, wz)" ci/apply_v38_progressive_uploads.py
           grep -Fq "this.paletteStates[paletteIndex]" ci/apply_v38_progressive_uploads.py
 
       - name: Compile and run V38 external mesh byte-view regression
