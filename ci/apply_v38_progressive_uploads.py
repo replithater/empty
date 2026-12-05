@@ -2565,6 +2565,7 @@ staged_vertex_buffer = replace_once(
          }
       }
 
+      ByteBuffer scratch;
       if (VertexScatterUploadPolicy.useSingleSliceScatter(vertexSliceCount)) {
          StagedVertexBuffer.Draw oneDraw = Objects.requireNonNull(singleSliceDraw);
          ByteBuffer singleSlice = Objects.requireNonNull(singleSliceResult).byteBuffer();
@@ -2575,7 +2576,7 @@ staged_vertex_buffer = replace_once(
          }
          commandEncoder.writeToBuffer(vertexGpuBuffer.slice(oneDraw.vertexOffset, singleSliceBytes), singleSlice);
       } else {
-         ByteBuffer scratch = this.directUploadScratch(vertexBytes);
+         scratch = this.directUploadScratch(vertexBytes);
          for (StagedVertexBuffer.Draw draw : draws) {
             if (!draw.isEmpty()) {
                scratch.position(draw.vertexOffset);
