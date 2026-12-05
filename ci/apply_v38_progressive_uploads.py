@@ -2318,6 +2318,40 @@ packed_lines[packed_call_start:packed_call_end + 1] = [
     f'{packed_call_name}("{packed_message}", {packed_condition})'
 ]
 v34_guard = "\n".join(packed_lines) + "\n"
+
+# V38-AS replaces the exact-size toLongArray copy with a leased, pooled buffer
+# and carries its active count across CompileTask ownership. Preserve V34's
+# original lifecycle checks against the new active-prefix/release contract.
+v34_guard = replace_once(
+    v34_guard,
+    'check("candidate positions copied before scratch release", "scratch.blockEntityPositions.toLongArray()" in builder)',
+    'check("candidate positions copied before scratch release", "BlockEntityPositionBufferPool.acquire(blockEntityPositionCount)" in builder and "System.arraycopy(scratch.blockEntityPositions.elements(), 0, positions, 0, blockEntityPositionCount)" in builder and "s.blockEntityPositions = positions;" in builder)',
+    "accept pooled candidate array copy before scratch release",
+)
+v34_guard = replace_once(
+    v34_guard,
+    'check("result install resolves only captured candidates", "for (long packedPos : candidates)" in collect and "this.region.getBlockEntity(pos)" in collect)',
+    'check("result install resolves only captured candidates", "for (int i = 0; i < candidateCount; ++i)" in collect and "this.region.getBlockEntity(pos)" in collect)',
+    "accept active-prefix candidate iteration",
+)
+v34_guard = replace_once(
+    v34_guard,
+    'check("candidate array cleared before resolution", "this.workerBlockEntityPositions = null;" in collect)',
+    'check("candidate array released after resolution", "this.releaseWorkerBlockEntityPositions();" in collect and "finally" in collect)',
+    "accept idempotent candidate release after active-prefix resolution",
+)
+v34_guard = replace_once(
+    v34_guard,
+    'check("cancel releases retained candidates", "this.workerBlockEntityPositions = null;" in compile_task.split("public void cancel()", 1)[1])',
+    'check("cancel releases retained candidates", "this.releaseWorkerBlockEntityPositions();" in compile_task.split("public void cancel()", 1)[1])',
+    "accept pooled candidate release on cancellation",
+)
+v34_guard = replace_once(
+    v34_guard,
+    'check("normal retained-input cleanup releases candidates", "private void releaseRetainedInputs()" in compile_task and "this.workerBlockEntityPositions = null;" in compile_task.split("private void releaseRetainedInputs()", 1)[1].split("/** Reproduce", 1)[0])',
+    'check("normal retained-input cleanup releases candidates", "private void releaseRetainedInputs()" in compile_task and "this.releaseWorkerBlockEntityPositions();" in compile_task.split("private void releaseRetainedInputs()", 1)[1].split("/** Reproduce", 1)[0])',
+    "accept pooled candidate release on normal retained-input cleanup",
+)
 write(v34_guard_rel, v34_guard)
 
 # Compile/run block-state identity-run palette ID cache test.
