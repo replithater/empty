@@ -983,6 +983,32 @@ if "tintCounts[" in mesh_job_codec:
     raise SystemExit("legacy tintCounts array reference remains after scalar conversion")
 write(mesh_job_codec_rel, mesh_job_codec)
 
+# V38-R: tint masks are already LSB-first bitsets. Emit only their set cells,
+# instead of scanning all 5,832 possible cells for every resolver row.
+tint_mask_writer_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueWriter.java"
+tint_mask_writer_source = (engine_source_dir / "TintMaskValueWriter.java").read_text()
+write(tint_mask_writer_rel, tint_mask_writer_source)
+
+mesh_job_codec = read(mesh_job_codec_rel)
+mesh_job_codec = replace_once(
+    mesh_job_codec,
+    """\t\t\tint next = 0;
+\t\t\tfor (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i) {
+\t\t\t\tif ((mask[i >> 3] & (1 << (i & 7))) != 0) {
+\t\t\t\t\tbuf.putInt(sparseTints ? row[next++] : row[i]);
+\t\t\t\t}
+\t\t\t}""",
+    """\t\t\tTintMaskValueWriter.writePresentValues(buf, mask, row, sparseTints, SectionSnapshot.TINT_CELLS);""",
+    "serialize only tint-mask set bits in ascending order",
+)
+write(mesh_job_codec_rel, mesh_job_codec)
+
+# Compile/run sparse and dense serialization equivalence tests.
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_tint_mask_value_writer.py")],
+    check=True,
+)
+
 # Compile/run exact short/int index sequence tests for both native and ByteBuffer writers.
 subprocess.run(
     ["python3", str(Path(__file__).resolve().parent / "test_v38_mesh_sort_index_writer.py")],
@@ -1792,6 +1818,13 @@ assert "s.sparseTintValues[r].length != tintCount" in mesh_job_codec, "sparse ti
 assert "(tintCount0 + tintCount1 + tintCount2 + tintCount3) << 2" in mesh_job_codec, "exact job byte allocation must include every tint row"
 assert "tintCounts[" not in mesh_job_codec, "legacy tint-count array reference remains after scalar conversion"
 assert "rowTintCount" in mesh_job_codec and "buf.putShort((short) rowTintCount)" in mesh_job_codec, "row header must be written from the scalar count"
+tint_values_start = mesh_job_codec.index("int rowTintCount =")
+tint_values_end = mesh_job_codec.index("return buf.array();", tint_values_start)
+tint_values_section = mesh_job_codec[tint_values_start:tint_values_end]
+assert "TintMaskValueWriter.writePresentValues(buf, mask, row, sparseTints, SectionSnapshot.TINT_CELLS);" in tint_values_section, "job codec must serialize tint values by mask set bits"
+assert "for (int i = 0; i < SectionSnapshot.TINT_CELLS; ++i)" not in tint_values_section, "dense tint cell scan remains in job encoding"
+tint_writer = (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintMaskValueWriter.java").read_text()
+assert "Integer.numberOfTrailingZeros(bits)" in tint_writer and "bits &= bits - 1;" in tint_writer, "tint value writer must consume set bits in ascending order"
 assert "TINT_RESOLVER_COUNT = 4" in section_snapshot, "scalar tint-count storage requires exactly four resolver rows"
 assert "public final class MeshSortIndexWriter" in (root / "game/src/main/java/com/mojang/blaze3d/vertex/MeshSortIndexWriter.java").read_text(), "primitive index writer helper was not overlaid"
 coverage_check = dispatcher.index("tableCovered = MeshWorkerRuntime.ensureTableCoverage(snapshot.blockStatePalette);")
@@ -1876,5 +1909,6 @@ print("V38-N snapshot world X/Y coordinate additions hoisted to outer loops.")
 print("V38-O MeshJobCodec stores the four tint row counts in scalars while retaining mask validation.")
 print("V38-O MeshJobCodec keeps four tint counts in scalar locals; per-job count array removed.")
 print("V38-P worker volume and tint lookups combine the negative coordinate checks.")
+print("V38-R MeshJobCodec serializes tint values by set-bit iteration instead of a dense 5,832-cell scan.")
 print("V38-Q tint mask uses unconditional idempotent byte OR without a per-cell branch.")
 print("V38-L snapshot builder trusts the prechecked fluidless section; per-cell fluid lookups removed.")
