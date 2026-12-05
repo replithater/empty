@@ -59,6 +59,12 @@ jobs:
           python3 -m py_compile ci/test_v38_tint_source_cache.py
           python3 ci/test_v38_tint_source_cache.py
 
+      - name: Compile and run V38 incremental tint-cell coordinate regression
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ci/test_v38_tint_cell_cursor.py
+          python3 ci/test_v38_tint_cell_cursor.py
+
       - name: Verify required gameplay and benchmark cases remain present
         run: |
           set -euo pipefail
@@ -80,6 +86,7 @@ jobs:
           grep -Fq "PackedLightNibblesTest PASS" ci/engine/PackedLightNibblesTest.java
           grep -Fq "TintSourceMetadataCacheTest PASS" ci/engine/TintSourceMetadataCacheTest.java
           grep -Fq "TintSourceIdentityCacheTest PASS" ci/engine/TintSourceIdentityCacheTest.java
+          grep -Fq "TintCellCursorTest PASS" ci/engine/TintCellCursorTest.java
           grep -Fq "meshworkers=1" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "meshworkers=2" ci/v37-fps-eight-chunk-ab.mjs
           grep -Fq "'nomesh'" ci/v37-fps-eight-chunk-ab.mjs

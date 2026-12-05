@@ -928,6 +928,10 @@ tint_metadata_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintS
 tint_metadata_source = (engine_source_dir / "TintSourceMetadataCache.java").read_text()
 write(tint_metadata_rel, tint_metadata_source)
 
+tint_cursor_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintCellCursor.java"
+tint_cursor_source = (engine_source_dir / "TintCellCursor.java").read_text()
+write(tint_cursor_rel, tint_cursor_source)
+
 snapshot_builder_rel = "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/SectionSnapshotBuilder.java"
 snapshot_builder = read(snapshot_builder_rel)
 snapshot_builder = replace_once(
@@ -935,6 +939,13 @@ snapshot_builder = replace_once(
     "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];",
     "final int[][] sparseTints = new int[SectionSnapshot.TINT_RESOLVER_COUNT][];\n\t\tfinal TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();",
     "add tint metadata cache to pooled scratch",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "final TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();",
+    """final TintSourceMetadataCache tintSourceMetadata = new TintSourceMetadataCache();
+		final TintCellCursor tintCellCursor = new TintCellCursor();""",
+    "add reusable tint-cell cursor to scratch",
 )
 snapshot_builder = replace_once(
     snapshot_builder,
@@ -996,6 +1007,42 @@ snapshot_builder = replace_once(
     "",
     "remove obsolete builder-local resolver scan",
 )
+# V38-I: tint-mask bits are visited in ascending order. Reuse a monotonic
+# coordinate cursor to avoid decoding every set bit with three divisions/modulos.
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "sparseTints[r] = captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ);",
+    "sparseTints[r] = captureTintValues(tintMask[r], region, pos, TINT_RESOLVERS[r], volOriginX, volOriginY, volOriginZ, scratch.tintCellCursor);",
+    "pass pooled tint cursor to sparse resolver capture",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "final int volOriginX, final int volOriginY, final int volOriginZ) {",
+    "final int volOriginX, final int volOriginY, final int volOriginZ, final TintCellCursor cursor) {",
+    "accept incremental cursor in sparse tint capture",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    "int next = 0;",
+    "int next = 0;\n\t\tcursor.reset();",
+    "reset cursor for each resolver mask",
+)
+snapshot_builder = replace_once(
+    snapshot_builder,
+    """int z = tc % SectionSnapshot.TINT_DIM;
+\t\t\t\tint y = (tc / SectionSnapshot.TINT_DIM) % SectionSnapshot.TINT_DIM;
+\t\t\t\tint x = tc / (SectionSnapshot.TINT_DIM * SectionSnapshot.TINT_DIM);""",
+    """cursor.advanceTo(tc);
+\t\t\t\tint x = cursor.x();
+\t\t\t\tint y = cursor.y();
+\t\t\t\tint z = cursor.z();""",
+    "replace per-cell flat-index decode with incremental coordinate carries",
+)
+subprocess.run(
+    ["python3", str(Path(__file__).resolve().parent / "test_v38_tint_cell_cursor.py")],
+    check=True,
+)
+
 snapshot_builder, light_writer_changes = re.subn(
     r"if \(\(cell & 1\) == 0\) \{\s*blockLight\[nb\] \|= \(byte\) bl;\s*skyLight\[nb\] \|= \(byte\) sl;\s*\} else \{\s*blockLight\[nb\] \|= \(byte\) \(bl << 4\);\s*skyLight\[nb\] \|= \(byte\) \(sl << 4\);\s*\}",
     "PackedLightNibbles.write(blockLight, skyLight, cell, bl, sl);",
@@ -1459,6 +1506,12 @@ assert "List<BlockTintSource> sources = blockColors.getTintSources(state);" not 
 assert "scratch.tintSourceMetadata.update(lastTintSources, state, TINT_RESOLVERS);" in snapshot_builder, "resolver rows and offsets must refresh on state identity changes"
 assert "int row = scratch.tintSourceMetadata.resolverRow(i);" in snapshot_builder, "per-cell resolver row must use cached metadata"
 assert "int tintY = y + scratch.tintSourceMetadata.yOffset(i);" in snapshot_builder, "per-cell Y offset must use cached metadata"
+assert "final TintCellCursor tintCellCursor = new TintCellCursor();" in snapshot_builder, "pooled scratch must retain one tint coordinate cursor"
+assert "scratch.tintCellCursor" in snapshot_builder, "all sparse tint rows must share the pooled cursor"
+assert "cursor.advanceTo(tc);" in snapshot_builder, "sparse tint capture must advance coordinates incrementally"
+assert "tc % SectionSnapshot.TINT_DIM" not in snapshot_builder, "per-cell Z modulo decode remains in sparse tint capture"
+assert "tc / SectionSnapshot.TINT_DIM" not in snapshot_builder, "per-cell Y division decode remains in sparse tint capture"
+assert "final class TintCellCursor" in (root / "game/src/main/java/net/lax1dude/eaglercraft/v1_8/mesh/TintCellCursor.java").read_text(), "incremental tint cursor helper was not overlaid"
 assert "resolverRow(source.biomeColorResolver())" not in snapshot_builder, "per-cell resolver identity scan remains"
 assert "source.biomeColorYOffset(state)" not in snapshot_builder, "per-cell tint offset lookup remains"
 assert "private static int resolverRow(" not in snapshot_builder, "obsolete builder-local resolver scan remains"
@@ -1482,3 +1535,4 @@ print("V38 packed-light nibble overwrite path applied; redundant scratch clears 
 print("V38 snapshot scratch reset elimination applied; biome IDs remain zero and sparse tint rows are fully overwritten.")
 print("V38 per-state tint metadata cache applied; resolver rows and offsets are precomputed on state changes.")
 print("V38-H consecutive block-state tint-source cache applied.")
+print("V38 incremental tint-cell coordinate cursor applied to sparse tint capture.")
