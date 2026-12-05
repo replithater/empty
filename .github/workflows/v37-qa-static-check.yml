@@ -50,6 +50,7 @@ jobs:
           grep -Fq "MAX_CANCELLATIONS_PER_TURN = 128" ci/engine/StagedUploadQueueWalkPolicy.java
           grep -Fq "StagedUploadQueueWalkPolicy.maxEntriesToVisit" ci/apply_v38_progressive_uploads.py
           grep -Fq "StagedUploadQueueWalkPolicy.shouldStopForBudget" ci/apply_v38_progressive_uploads.py
+          grep -Fq "if (this.skippedStagedAllocations.add(" ci/apply_v38_progressive_uploads.py
 
       - name: Compile and run V38 worker-result fairness regression
         run: |
