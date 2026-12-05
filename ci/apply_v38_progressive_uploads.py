@@ -400,6 +400,25 @@ staging = replace_once(
     "StagingBuffer.Uploader.copyTo overload",
 )
 
+staging = replace_once(
+    staging,
+    '''      @Override
+      public void close() {
+         MemoryUtil.memFree(this.stagingBuffer);
+      }''',
+    '''      @Override
+      public void close() {
+         if (this.overflowBuffer != null) {
+            MemoryUtil.memFree(this.overflowBuffer);
+            this.overflowBuffer = null;
+            this.overflowWriteOffset = 0;
+            this.overflowHandleCount = 0;
+         }
+         MemoryUtil.memFree(this.stagingBuffer);
+      }''',
+    "release CPU overflow arena native memory",
+)
+
 write(staging_rel, staging)
 
 
@@ -1266,6 +1285,8 @@ assert "remainingBytes()" in budget and "remainingAllocations()" in budget, "str
 assert "copyAlignment()" in staging, "staging backends must declare GPU-copy alignment"
 assert "tryAppendOverflow" in staging and "maxOverflowBytes" in staging, "bounded CPU staging overflow is missing"
 assert "copyOverflowTo" in staging, "CPU overflow copy path is missing"
+assert "MemoryUtil.memFree(this.overflowBuffer)" in staging, "CPU overflow native memory must be released on close"
+assert "this.overflowBuffer = null" in staging, "closed CPU overflow arena must drop its retained direct-buffer reference"
 assert "public void copyTo(final StagingBuffer.BufferHandle srcBuffer, final GpuBuffer dstBuffer," in staging, "subrange staging copy overload missing"
 assert "staged.uploadedBytes" in uber, "progressive cursor missing"
 assert "staged.pendingAllocation" in uber, "replacement allocation must remain private until complete"
