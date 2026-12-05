@@ -283,6 +283,7 @@ jobs:
           V38_BENCH_OPTIMIZED_HTML: handoff/V37-26.2-Handoff-20261202/SOURCE/project/artifacts/eaglercraft-26.2-v38-optimized.html
           V37_BENCH_OUT: gameplay-results/fps-v37-v38-paired.json
           V37_BENCH_CSV_OUT: gameplay-results/fps-v37-v38-paired.csv
+          V37_BENCH_PAIRS_CSV_OUT: gameplay-results/fps-v37-v38-paired-summary.csv
           V37_BENCH_REPEATS: "3"
           V37_BENCH_WARMUP_MS: "60000"
           V37_BENCH_STATIONARY_MS: "45000"
