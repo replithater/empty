@@ -20,6 +20,7 @@ on:
       - "engine/incremental-tint-mask-counts"
       - "engine/reuse-sparse-tint-row-capacity"
       - "engine/reuse-snapshot-palette-storage-v2"
+      - "engine/reuse-worker-block-entity-position-arrays"
       - "engine/cache-repeated-tint-state"
       - "engine/incremental-tint-cell-coordinates"
       - "engine/avoid-encoding-inline-fallback-jobs"
@@ -139,6 +140,8 @@ jobs:
           grep -Fq "TintResolverRowCacheTest PASS knownRows=4 unknownRows=-1 repeatedIdentity=true reset=true" engine-results/v38-overlay.log
           grep -Fq "V38-T worker region caches tint resolver identity rows" engine-results/v38-overlay.log
           grep -Fq "TintMaskValueReaderTest PASS productionCells=5832 patterns=7 sparseAndDense=true partialTail=true fusedCountValidation=true" engine-results/v38-overlay.log
+          grep -Fq "TintMaskValueRowTest PASS productionCells=5832 densities=12 sparseCompact=true denseDirect=true rankEquivalent=true countValidation=true" engine-results/v38-overlay.log
+          grep -Fq "V38-AT MeshJobCodec stores sparse worker tint rows compactly with byte-rank lookup and keeps dense rows directly indexed" engine-results/v38-overlay.log
           grep -Fq "V38-U MeshJobCodec decodes sparse tint rows by set-bit iteration" engine-results/v38-overlay.log
           grep -Fq "V38-W MeshJobCodec validates tint mask counts during decode without a separate pre-count pass" engine-results/v38-overlay.log
           grep -Fq "V38-X SectionRenderDispatcher reuses one static ChunkSectionLayer values array" engine-results/v38-overlay.log
@@ -206,6 +209,7 @@ jobs:
                -o -name "BlockEntityPositionBufferPool.java" \
                -o -name "TintMaskValueWriter.java" \
                -o -name "TintResolverRowCache.java" \
+               -o -name "TintMaskValueRow.java" \
                -o -name "TintMaskValueReader.java" \
                -o -name "MeshResultCodec.java" \
                -o -name "MeshSortIndexWriter.java" \
